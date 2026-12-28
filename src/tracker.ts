@@ -109,6 +109,7 @@ export function createTracker(o: {
         boss = o.bosses.get(event.id.toLowerCase())
         place = event.seed === '1' || HUB.test(event.id) ? 'town' : boss ? 'boss' : 'map'
         enteredAt = now
+        awayAt = undefined
         return fact(now, { when: 'enter area', text })
       }
       case 'slain':

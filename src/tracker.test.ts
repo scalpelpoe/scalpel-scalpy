@@ -233,3 +233,14 @@ it('counts idle from the last thing he said, and gives up after 2 hours', () => 
   expect(t.tick(700_000, 50_000)?.idle).toBe(600_000)
   expect(t.tick(100_000 + 7_200_001, null)).toBeNull()
 })
+
+it('is back once you enter an area, with no welcome back', () => {
+  const t = make()
+  const [, entered] = feed(t, [[0, ': AFK mode is now ON'], [1, town]])
+  expect(momentOf(entered)).toMatchObject({ when: 'enter area' })
+  expect(momentOf(entered)?.away).toBeUndefined()
+  expect(t.tick(540_000, null)?.when).toBe('idle in town')
+  const off = momentOf(send(t, 600, ': AFK mode is now OFF'))
+  expect(off?.when).toBeUndefined()
+  expect(off?.away).toBeUndefined()
+})
