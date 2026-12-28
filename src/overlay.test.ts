@@ -1,0 +1,540 @@
+import type { Mood } from './content.ts'
+import { BLUR, FOCUS, HIDEOUT, MAP, area, fakeContext, logLine, slain } from './fake-context.ts'
+import activate from './index.ts'
+
+const SCRIPT = `
+# Settings
+gap: 1m
+balloon: 6s
+death buttons: 10s
+
+# Triggers
+## Death: any other
+when: death
+mood: laugh
+always: yes
+comebacks: yes
+- You died.
+  button: It was lag
+  reply: Sure it was.
+
+## Entered a map
+when: enter area
+where: map
+always: yes
+- A map.
+
+## Traded
+when: trade accepted
+mood: smug
+always: yes
+- Nice trade.
+
+## Tips
+when: idle in town
+idle: 5m
+mood: tip
+cooldown: 30m
+again: Another tip
+- Tip one.
+  button: Stand still
+  on death: He did not get tired.
+- Tip two.
+
+## Poked
+when: poke
+mood: cross
+always: yes
+- Careful.
+`
+
+const script = vi.hoisted(() => ({ text: '' }))
+vi.mock('../scalpy.md?raw', () => ({ get default() { return script.text } }))
+vi.mock('../bosses.txt?raw', () => ({ default: 'BossRoom: the Boss' }))
+
+const setMood = vi.hoisted(() => vi.fn<(mood: Mood) => void>())
+vi.mock('./draw.ts', async (original) => ({
+  ...(await original<typeof import('./draw.ts')>()),
+  createPuppet: () => ({ setMood, start() {}, stop() {} }),
+}))
+
+type Host = ReturnType<typeof fakeContext>
+const TRADE = logLine(': Trade accepted.')
+let cleanups: (() => void)[] = []
+
+beforeEach(() => {
+  script.text = SCRIPT
+  vi.useFakeTimers({ now: 1_800_000_000_000 })
+  vi.spyOn(Math, 'random').mockReturnValue(0)
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1600)
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(900)
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return parseFloat(this.style.width)
+  })
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(120)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+})
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup()
+  document.body.replaceChildren()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  setMood.mockClear()
+})
+
+const wait = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
+
+/** Renders him, but leaves him loading. */
+function render(host: Host) {
+  activate(host.ctx)
+  const container = document.createElement('div')
+  document.body.append(container)
+  const cleanup = host.renders.at(-1)!(container) as () => void
+  cleanups.push(cleanup)
+  return cleanup
+}
+async function setup(o: { stored?: Record<string, unknown>; recent?: string[]; visible?: boolean; zone?: string } = {}) {
+  const host = fakeContext({ names: ['Testchar'], ...o.stored })
+  host.mocks.getRecentLogLines.mockResolvedValue(o.recent ?? [])
+  host.mocks.isOverlayVisible.mockResolvedValue(o.visible ?? true)
+  if (o.zone) host.mocks.getCurrentZone.mockReturnValue({ areaLevel: 80, areaCode: o.zone })
+  const cleanup = render(host)
+  await wait()
+  return { ...host, cleanup, region: () => host.regions.at(-1) }
+}
+
+const him = () => document.querySelector<HTMLButtonElement>('.scalpy-him')!
+const balloon = () => document.querySelector<HTMLElement>('.scalpy-balloon')
+const said = () => document.querySelector('.scalpy-text')?.textContent ?? null
+const labels = () => [...document.querySelectorAll('.scalpy-option')].map((button) => button.textContent)
+const press = (label: string) =>
+  [...document.querySelectorAll<HTMLElement>('.scalpy-option')].find((b) => b.textContent === label)!.click()
+const openSettings = () => him().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+const balloonBox = () => {
+  const { left, top, width } = balloon()!.style
+  return { x: parseFloat(left), y: parseFloat(top), width: parseFloat(width), height: 120 }
+}
+/** Everything drawn that would take a click. */
+const targets = () => [...document.querySelectorAll('.scalpy *')]
+  .filter((element) => element.localName !== 'style' && getComputedStyle(element).pointerEvents !== 'none')
+
+function expectNothingClickable(host: { region(): unknown }) {
+  expect(host.region()).toBeNull()
+  expect(targets()).toEqual([])
+  expect(him().disabled).toBe(true)
+}
+
+describe('talking', () => {
+  it('jokes about a death', async () => {
+    const { send, data } = await setup({ recent: [MAP] })
+    send(slain())
+    expect(said()).toBe('You died.')
+    expect(labels()).toEqual(['It was lag', 'Go away'])
+    expect(setMood).toHaveBeenLastCalledWith('laugh')
+    await wait()
+    expect(data.get('used')).toEqual({ 'Death: any other': ['You died.'] })
+  })
+
+  it('saves what he used only when it changed', async () => {
+    const { send, mocks } = await setup({ recent: [HIDEOUT] })
+    send(slain(), slain(), slain())
+    expect(mocks.set.mock.calls.filter(([key]) => key === 'used')).toHaveLength(1)
+  })
+
+  it('learns a name and then makes the joke', async () => {
+    const { send, data } = await setup({ recent: [MAP], stored: { names: ['Oldchar'] } })
+    send(slain('Newchar'))
+    expect(said()).toBe('Somebody called Newchar just died. Was that you?')
+    press('That was me')
+    expect(said()).toBe('You died.')
+    await wait()
+    expect(data.get('names')).toEqual(['Oldchar', 'Newchar'])
+  })
+
+  it('drops the joke and stores nothing for someone else', async () => {
+    const { send, data } = await setup({ recent: [MAP] })
+    send(slain('Newchar'))
+    press('Someone else')
+    expect(said()).toBeNull()
+    send(slain('Newchar'))
+    expect(said()).toBeNull()
+    expect(data.get('names')).toEqual(['Testchar'])
+  })
+
+  it('replies to a button with the mood of its line', async () => {
+    const { send } = await setup({ recent: [HIDEOUT] })
+    send(slain())
+    press('It was lag')
+    expect(said()).toBe('Sure it was.')
+    expect(setMood).toHaveBeenLastCalledWith('laugh')
+  })
+
+  it('gives a tip in a quiet town, another one, and keeps its comeback', async () => {
+    const { send } = await setup({ recent: [HIDEOUT] })
+    await wait(299_000)
+    expect(said()).toBeNull()
+    await wait(1000)
+    expect(said()).toBe('Tip one.')
+    press('Stand still')
+    send(slain())
+    expect(said()).toBe('He did not get tired.')
+  })
+
+  it('has another tip', async () => {
+    await setup({ recent: [HIDEOUT] })
+    await wait(300_000)
+    press('Another tip')
+    expect(said()).toBe('Tip two.')
+  })
+
+  it('answers a poke', async () => {
+    await setup({ recent: [HIDEOUT] })
+    him().click()
+    expect(said()).toBe('Careful.')
+  })
+
+  it('says nothing in the background', async () => {
+    const { send, data } = await setup({ recent: [HIDEOUT] })
+    send(BLUR, slain(), slain('Newchar'), TRADE)
+    await wait(600_000)
+    expect(said()).toBeNull()
+    expect(data.has('used')).toBe(false)
+    send(FOCUS, slain())
+    expect(said()).toBe('You died.')
+  })
+
+  it('still answers clicks after they took the focus', async () => {
+    const { send } = await setup({ recent: [MAP] })
+    send(slain('Newchar'), BLUR)
+    press('That was me')
+    expect(said()).toBe('You died.')
+    send(HIDEOUT)
+    him().click()
+    expect(said()).toBe('Careful.')
+  })
+})
+
+describe('the mouse', () => {
+  it('takes clicks in town', async () => {
+    const host = await setup({ recent: [HIDEOUT] })
+    expect(host.region()).toEqual({ x: 1336, y: 503, width: 240, height: 217 })
+    expect(him().disabled).toBe(false)
+  })
+
+  it('lets go when a map starts, before he says anything', async () => {
+    const host = await setup({ recent: [HIDEOUT] })
+    host.send(slain())
+    expect(host.region()).not.toBeNull()
+    const from = host.regions.length
+    host.send(MAP)
+    expect(said()).toBe('A map.')
+    expect(host.regions.slice(from).every((rect) => rect === null)).toBe(true)
+    expectNothingClickable(host)
+    await wait(5000)
+    expectNothingClickable(host)
+  })
+
+  it('takes clicks on the balloon only after a death in a map, until death buttons is over', async () => {
+    const host = await setup({ recent: [MAP] })
+    expectNothingClickable(host)
+    await wait(300)
+    host.send(slain())
+    expect(host.region()).toEqual(balloonBox())
+    expect(him().disabled).toBe(true)
+    await wait(5000)
+    press('It was lag')
+    expect(host.region()).toEqual(balloonBox())
+    await wait(4999)
+    expect(host.region()).toEqual(balloonBox())
+    await wait(1)
+    expectNothingClickable(host)
+    expect(said()).toBeNull()
+  })
+
+  it('starts the time again with each death', async () => {
+    const host = await setup({ recent: [MAP] })
+    host.send(slain())
+    await wait(8000)
+    host.send(slain())
+    await wait(8000)
+    expect(host.region()).toEqual(balloonBox())
+    await wait(2000)
+    expectNothingClickable(host)
+  })
+
+  it.each([['a joke', 'Testchar'], ['a question', 'Newchar']])(
+    'lets go in the next map right after a death, with %s open', async (_, name) => {
+      const host = await setup({ recent: [MAP] })
+      host.send(slain(name))
+      expect(host.region()).not.toBeNull()
+      host.send(area('MapBeach', 777))
+      expectNothingClickable(host)
+      await wait(3000)
+      expectNothingClickable(host)
+    })
+
+  it("ignores a party member's death", async () => {
+    const host = await setup({ recent: [MAP] })
+    host.send(logLine(': Friendo has joined the area.'), TRADE)
+    host.send(slain('Friendo'))
+    expect(said()).toBe('Nice trade.')
+    expectNothingClickable(host)
+  })
+
+  it('sends the same region again every second', async () => {
+    const host = await setup({ recent: [HIDEOUT] })
+    const before = host.regions.length
+    await wait(3000)
+    expect(host.regions.slice(before)).toEqual(Array(3).fill(host.region()))
+  })
+})
+
+describe('starting up', () => {
+  it.each(['HideoutCanal', 'hideoutcanal', '1_1_town', 'G1_Town'])('takes clicks with only the zone %s', async (zone) => {
+    const host = await setup({ zone })
+    expect(host.region()).not.toBeNull()
+    expect(said()).toBeNull()
+  })
+
+  it.each(['MapStrand', 'MapHideoutLookalike', '1_1_town_2', undefined])('takes none with only the zone %s', async (zone) => {
+    expectNothingClickable(await setup({ zone }))
+  })
+
+  it('believes an area line over the zone', async () => {
+    expectNothingClickable(await setup({ recent: [MAP], zone: 'HideoutCanal' }))
+  })
+
+  it('is silent about old lines and uses the newest area', async () => {
+    const host = await setup({ recent: [MAP, slain(), slain('Newchar'), HIDEOUT, TRADE] })
+    expect(said()).toBeNull()
+    expect(host.region()).not.toBeNull()
+    expect(host.data.has('used')).toBe(false)
+  })
+
+  it('knows from old lines that the game is in the background', async () => {
+    const { send } = await setup({ recent: [FOCUS, HIDEOUT, BLUR] })
+    send(slain())
+    expect(said()).toBeNull()
+  })
+
+  it('uses lines that arrive while loading, and says nothing about them', async () => {
+    const host = fakeContext({ names: ['Testchar'] })
+    let finish!: (lines: string[]) => void
+    host.mocks.getRecentLogLines.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    render(host)
+    host.send(MAP, slain())
+    await wait()
+    finish([HIDEOUT])
+    await wait()
+    expect(said()).toBeNull()
+    expectNothingClickable({ region: () => host.regions.at(-1) })
+  })
+
+  it('clears a region left over from before a reload at once', () => {
+    const host = fakeContext()
+    render(host)
+    expect(host.regions).toEqual([null])
+  })
+
+  it.each([
+    ['missing', {}],
+    ['malformed', { names: 'Testchar', used: [1], talk: 'loud', position: { x: 'left', y: null }, hidden: 'no' }],
+    ['half malformed', { names: [7, null], used: { 'Death: any other': 'You died.' }, position: { x: NaN, y: 0 } }],
+  ])('copes with %s storage', async (_, stored) => {
+    const host = fakeContext(stored)
+    host.mocks.getRecentLogLines.mockResolvedValue([HIDEOUT])
+    render(host)
+    await wait()
+    expect(host.regions.at(-1)).toEqual({ x: 1336, y: 503, width: 240, height: 217 })
+    host.send(slain())
+    press('That was me')
+    expect(said()).toBe('You died.')
+    await wait()
+    expect(host.data.get('names')).toEqual(['Testchar'])
+  })
+
+  it('copes when nothing can be read', async () => {
+    const host = fakeContext()
+    host.mocks.get.mockRejectedValue(new Error('no'))
+    host.mocks.getRecentLogLines.mockRejectedValue(new Error('no'))
+    host.mocks.isOverlayVisible.mockRejectedValue(new Error('no'))
+    render(host)
+    await wait()
+    host.send(HIDEOUT)
+    him().click()
+    expect(said()).toBe('Careful.')
+  })
+
+  it('uses what was stored', async () => {
+    const { send, region } = await setup({
+      recent: [HIDEOUT], stored: { talk: 'deaths', position: { x: 0.5, y: 0.5 }, used: { Tips: ['Tip one.'] } },
+    })
+    expect(region()).toMatchObject({ x: 800, y: 450 })
+    send(TRADE)
+    expect(said()).toBeNull()
+    send(slain())
+    expect(said()).toBe('You died.')
+    openSettings()
+    expect(document.querySelector('[aria-pressed=true]')?.textContent).toBe('Only when I die')
+  })
+
+  it('logs the problems in his script and carries on', async () => {
+    script.text = SCRIPT.replace('mood: smug', 'mood: smgu')
+    const { send, mocks } = await setup({ recent: [HIDEOUT] })
+    expect(mocks.log).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^scalpy\.md line \d+: .*smgu/))
+    send(TRADE)
+    expect(said()).toBe('Nice trade.')
+  })
+})
+
+describe('hidden or not', () => {
+  it('remembers the hotkey', async () => {
+    const { report, data } = await setup({ recent: [HIDEOUT] })
+    report(false)
+    await wait()
+    expect(data.get('hidden')).toBe(true)
+    report(true)
+    await wait()
+    expect(data.get('hidden')).toBe(false)
+  })
+
+  it('says and asks nothing while hidden, but keeps counting', async () => {
+    const host = await setup({ recent: [HIDEOUT] })
+    host.report(false)
+    expectNothingClickable(host)
+    host.send(MAP, slain(), slain('Newchar'), HIDEOUT)
+    await wait(600_000)
+    expect(said()).toBeNull()
+    expect(host.data.has('used')).toBe(false)
+    expectNothingClickable(host)
+    host.report(true)
+    expect(host.region()).not.toBeNull()
+  })
+
+  it('is shown by the first use of the hotkey', async () => {
+    const host = await setup({ recent: [HIDEOUT], stored: { hidden: true }, visible: true })
+    expect(host.data.get('hidden')).toBe(false)
+    expect(host.region()).not.toBeNull()
+  })
+
+  it('goes by the stored value when Scalpel says he is not showing', async () => {
+    const shown = await setup({ recent: [HIDEOUT], stored: { hidden: false }, visible: false })
+    expect(shown.region()).not.toBeNull()
+    const hidden = await setup({ recent: [HIDEOUT], stored: { hidden: true }, visible: false })
+    expect(hidden.region()).toBeNull()
+    expect(hidden.data.get('hidden')).toBe(true)
+  })
+
+  it('believes a report that comes while loading', async () => {
+    const host = fakeContext({ names: ['Testchar'] })
+    host.mocks.getRecentLogLines.mockResolvedValue([HIDEOUT])
+    render(host)
+    host.report(false)
+    await wait()
+    expect(host.data.get('hidden')).toBe(true)
+    expect(host.regions.at(-1)).toBeNull()
+  })
+
+  it("doesn't make Go away stick", async () => {
+    const { send, report, region, data, mocks } = await setup({ recent: [HIDEOUT] })
+    send(TRADE)
+    press('Go away')
+    expect(mocks.closeOverlay).toHaveBeenCalledOnce()
+    expect(region()).toBeNull()
+    report(false)
+    await wait()
+    expect(data.get('hidden')).toBe(false)
+    report(true)
+    report(false)
+    await wait()
+    expect(data.get('hidden')).toBe(true)
+  })
+
+  it('stores the next hotkey hide when Go away was never reported', async () => {
+    const { send, report, data } = await setup({ recent: [HIDEOUT] })
+    send(TRADE)
+    press('Go away')
+    report(true)
+    report(false)
+    await wait()
+    expect(data.get('hidden')).toBe(true)
+  })
+})
+
+describe('his settings', () => {
+  it('stores how much he talks', async () => {
+    const { send, data } = await setup({ recent: [HIDEOUT] })
+    openSettings()
+    press('Only when I die')
+    await wait()
+    expect(data.get('talk')).toBe('deaths')
+    send(TRADE)
+    expect(said()).toBeNull()
+  })
+
+  it('forgets your characters', async () => {
+    const { send, data } = await setup({ recent: [HIDEOUT] })
+    openSettings()
+    press('Forget my characters')
+    await wait()
+    expect(data.get('names')).toEqual([])
+    send(slain())
+    expect(said()).toBe('Somebody called Testchar just died. Was that you?')
+  })
+
+  it('stores where you put him', async () => {
+    const { data } = await setup({ recent: [HIDEOUT] })
+    const mouse = (target: EventTarget, type: string, x: number, buttons: number) =>
+      target.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: 600, buttons }))
+    mouse(him(), 'pointerdown', 1400, 1)
+    mouse(window, 'pointermove', 864, 1)
+    mouse(window, 'pointerup', 864, 0)
+    await wait()
+    expect(data.get('position')).toEqual({ x: 0.5, y: 503 / 900 })
+  })
+
+  it('logs a failed save without names or log lines', async () => {
+    const { send, mocks } = await setup({ recent: [HIDEOUT] })
+    mocks.set.mockRejectedValue(new Error('Could not write Newchar'))
+    send(slain('Newchar'))
+    press('That was me')
+    await wait()
+    expect(said()).toBe('You died.')
+    expect(mocks.log).toHaveBeenCalled()
+    expect(mocks.log.mock.calls.flat().map(String).join()).not.toMatch(/Newchar|slain/)
+  })
+})
+
+describe('cleanup', () => {
+  it('leaves one of him after render, cleanup, render', async () => {
+    const host = fakeContext({ names: ['Testchar'] })
+    host.mocks.getRecentLogLines.mockResolvedValue([HIDEOUT])
+    render(host)()
+    render(host)
+    await wait()
+    expect(document.querySelectorAll('.scalpy')).toHaveLength(1)
+    expect(host.visibilityHandlers.size).toBe(1)
+    host.send(slain())
+    expect(document.querySelectorAll('.scalpy-balloon')).toHaveLength(1)
+    expect(host.mocks.set.mock.calls.filter(([key]) => key === 'used')).toHaveLength(1)
+  })
+
+  it('takes everything away', async () => {
+    const host = await setup({ recent: [HIDEOUT] })
+    host.send(slain())
+    const saves = host.mocks.set.mock.calls.length
+    host.cleanup()
+    expect(host.region()).toBeNull()
+    const { length } = host.regions
+    expect(document.querySelector('.scalpy')).toBeNull()
+    expect(host.visibilityHandlers.size).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+    host.send(MAP, slain())
+    host.report(false)
+    await wait(20_000)
+    expect(host.lineHandlers.size).toBe(0)
+    expect(host.regions).toHaveLength(length)
+    expect(host.mocks.set.mock.calls).toHaveLength(saves)
+  })
+})

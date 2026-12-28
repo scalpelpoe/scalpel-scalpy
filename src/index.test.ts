@@ -1,0 +1,113 @@
+import { BLUR, FOCUS, HIDEOUT, MAP, fakeContext, logLine } from './fake-context.ts'
+
+const stopOverlay = vi.hoisted(() => vi.fn())
+const runOverlay = vi.hoisted(() => vi.fn(() => stopOverlay))
+vi.mock('./overlay.ts', () => ({ runOverlay }))
+
+/** A fresh copy of the plugin, as each of Scalpel's windows has one. */
+async function load() {
+  vi.resetModules()
+  return (await import('./index.ts')).default
+}
+async function setup(stored: Record<string, unknown> = {}) {
+  const activate = await load()
+  const host = fakeContext(stored)
+  const teardown = activate(host.ctx) as () => void
+  return { ...host, activate, teardown }
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve))
+
+afterEach(() => { vi.clearAllMocks() })
+
+it('registers him as an annotation with a hotkey', async () => {
+  const { mocks } = await setup()
+  expect(mocks.registerOverlay).toHaveBeenCalledExactlyOnceWith(
+    { title: 'Scalpy', mode: 'annotation', hotkeyLabel: 'Toggle Scalpy' }, expect.any(Function),
+  )
+})
+
+it('waits for the game, then opens once', async () => {
+  const { send, mocks } = await setup()
+  send(logLine(': Trade accepted.'))
+  await settle()
+  expect(mocks.openOverlay).not.toHaveBeenCalled()
+  send(FOCUS)
+  await settle()
+  expect(mocks.openOverlay).toHaveBeenCalledOnce()
+  send(FOCUS, HIDEOUT)
+  await settle()
+  expect(mocks.openOverlay).toHaveBeenCalledOnce()
+})
+
+it('opens on an area line when Scalpel missed the focus line', async () => {
+  const { send, mocks } = await setup()
+  send(MAP)
+  await settle()
+  expect(mocks.openOverlay).toHaveBeenCalledOnce()
+})
+
+it('waits when an area loads in the background', async () => {
+  const { send, mocks } = await setup()
+  send(BLUR, HIDEOUT)
+  await settle()
+  expect(mocks.openOverlay).not.toHaveBeenCalled()
+  send(FOCUS)
+  await settle()
+  expect(mocks.openOverlay).toHaveBeenCalledOnce()
+})
+
+it('stays hidden, as it was stored when the game came up', async () => {
+  const { send, data, mocks } = await setup()
+  data.set('hidden', true)
+  send(FOCUS)
+  await settle()
+  data.set('hidden', false)
+  send(FOCUS, HIDEOUT)
+  await settle()
+  expect(mocks.openOverlay).not.toHaveBeenCalled()
+})
+
+it('opens when the storage cannot be read', async () => {
+  const { send, mocks } = await setup()
+  mocks.get.mockRejectedValue(new Error('no'))
+  send(FOCUS)
+  await settle()
+  expect(mocks.openOverlay).toHaveBeenCalledOnce()
+})
+
+it('never opens from the copy that renders him, however often that copy is activated', async () => {
+  const { activate, renders, send, mocks, ctx } = await setup()
+  activate(ctx)
+  renders[0](document.createElement('div'))
+  activate(ctx)
+  send(FOCUS, HIDEOUT)
+  await settle()
+  expect(mocks.openOverlay).not.toHaveBeenCalled()
+})
+
+it('does not open when render starts while it reads the storage', async () => {
+  const { renders, send, mocks } = await setup()
+  send(FOCUS)
+  renders[0](document.createElement('div'))
+  await settle()
+  expect(mocks.openOverlay).not.toHaveBeenCalled()
+})
+
+it('hands the container on and returns the cleanup', async () => {
+  const { renders, ctx } = await setup()
+  const container = document.createElement('div')
+  expect(renders[0](container)).toBe(stopOverlay)
+  expect(runOverlay).toHaveBeenCalledExactlyOnceWith(ctx, container)
+})
+
+it('stops waiting when the plugin is unloaded, also while it reads the storage', async () => {
+  const first = await setup()
+  first.teardown()
+  expect(first.lineHandlers.size).toBe(0)
+
+  const second = await setup()
+  second.send(FOCUS)
+  second.teardown()
+  await settle()
+  expect(second.mocks.openOverlay).not.toHaveBeenCalled()
+})
