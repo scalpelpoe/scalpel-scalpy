@@ -17,7 +17,12 @@ export interface Director {
 }
 
 type Values = Moment['values']
-interface State { times: number[]; spokeAt?: number; values: Values }
+interface State {
+  times: number[]
+  /** When it last said a line, or made its face if it has no lines. */
+  firedAt?: number
+  values: Values
+}
 
 const reaches = (counts: Count[], value: number | undefined) =>
   value !== undefined && counts.some(({ n, orMore }) => (orMore ? value >= n : value === n))
@@ -41,7 +46,7 @@ function fits(t: Trigger, m: Moment): boolean {
   )
 }
 
-/** Null if the text needs a word we don't know. */
+/** Null if the text needs a word we don't know. A word at the start gets a capital. */
 export function fill(text: string, values: Values): string | null {
   let missing = false
   const filled = text.replace(/\{([^{}]*)\}/g, (whole, word: keyof Values) => {
@@ -49,7 +54,8 @@ export function fill(text: string, values: Values): string | null {
     if (value === undefined) missing = true
     return value ?? whole
   })
-  return missing ? null : filled
+  if (missing) return null
+  return text.startsWith('{') ? filled.charAt(0).toUpperCase() + filled.slice(1) : filled
 }
 
 function fillLine(line: Line, values: Values) {
@@ -86,7 +92,7 @@ export function createDirector(content: Content, memory: Memory, random: () => n
   const scale = () => (talk === 'chatty' ? 0.5 : 1)
 
   function say(trigger: Trigger, text: string, buttons: Button[], now: number): Say {
-    lastSpokeAt = stateOf(trigger).spokeAt = now
+    lastSpokeAt = stateOf(trigger).firedAt = now
     return { trigger: trigger.name, mood: trigger.mood, text, buttons }
   }
 
@@ -125,8 +131,14 @@ export function createDirector(content: Content, memory: Memory, random: () => n
         state.times = [...state.times.filter((at) => now - at < within), now]
         if (state.times.length < n) return null
       }
-      if (!trigger.lines.length) return { trigger: trigger.name, mood: trigger.mood, text: null, buttons: [] }
-      if (state.spokeAt !== undefined && now - state.spokeAt < trigger.cooldown * scale()) return null
+      const { firedAt } = state
+      if (firedAt !== undefined && now - firedAt < trigger.cooldown * scale()) return null
+      if (!trigger.lines.length) {
+        // A face doesn't end a quiet stretch the way a line does, so without this it would come back every tick.
+        if (moment.idle !== undefined && firedAt !== undefined && firedAt >= now - moment.idle) return null
+        state.firedAt = now
+        return { trigger: trigger.name, mood: trigger.mood, text: null, buttons: [] }
+      }
       if (!trigger.always && lastSpokeAt !== null && now - lastSpokeAt < settings.gap * scale()) return null
 
       if (trigger.comebacks && comeback && now - comeback.at < settings.comebackWithin) {

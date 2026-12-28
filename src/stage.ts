@@ -432,6 +432,8 @@ export function createStage(root: HTMLElement, o: StageOptions): Stage {
     say(s) {
       if (destroyed) return
       if (s.text === null) {
+        // The player is still choosing. The face goes when the balloon does.
+        if (balloon?.needsButtons) return setMood(s.mood)
         close()
         setMood(s.mood)
         timer = setTimeout(setMood, settings.balloon, 'idle')

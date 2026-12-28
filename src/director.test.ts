@@ -1,5 +1,5 @@
 import { parseContent } from './content.ts'
-import { createDirector, type Memory } from './director.ts'
+import { createDirector, fill, type Memory } from './director.ts'
 import type { Moment } from './tracker.ts'
 
 const MIN = 60_000
@@ -18,15 +18,15 @@ const level = (more: Partial<Moment> = {}) => moment({ when: 'level up', ...more
 
 /** One trigger with no lines, so a fit is a face and a miss is null. */
 const fits = (condition: string, more: Partial<Moment>) =>
-  make(`## T\nwhen: death\n${condition}`).consider(death(more), 0) !== null
+  make(`## T\nwhen: ${more.when ?? 'death'}\n${condition}`).consider(death(more), 0) !== null
 
 it('uses the first trigger that fits', () => {
-  const d = make('## A\nwhen: death\nmood: laugh\n- upper\n## B\nwhen: death\n- lower')
+  const d = make('## A\nwhen: death\nwhere: map\nmood: laugh\n- upper\n## B\nwhen: death\n- lower')
   expect(d.consider(death(), 0)).toEqual({ trigger: 'A', mood: 'laugh', text: 'upper', buttons: [] })
 })
 
 it('stays quiet when the winner is on cooldown', () => {
-  const d = make('## A\nwhen: death\ncooldown: 20m\nalways: yes\n- upper\n## B\nwhen: death\nalways: yes\n- lower')
+  const d = make('## A\nwhen: death\nwhere: map\ncooldown: 20m\nalways: yes\n- upper\n## B\nwhen: death\nalways: yes\n- lower')
   d.consider(death(), 0)
   expect(d.consider(death(), MIN)).toBeNull()
   expect(d.consider(death(), 20 * MIN)?.text).toBe('upper')
@@ -95,24 +95,57 @@ it.each<[string, Partial<Moment>, boolean]>([
   ['after entering: 20s', { sinceEntering: 19_999 }, true],
   ['after entering: 20s', { sinceEntering: 20_000 }, false],
   ['after entering: 20s', {}, false],
-  ['away: 10m to 4h', { away: 10 * MIN }, true],
-  ['away: 10m to 4h', { away: 240 * MIN }, true],
-  ['away: 10m to 4h', { away: 10 * MIN - 1 }, false],
-  ['away: 10m to 4h', { away: 240 * MIN + 1 }, false],
-  ['away: 10m to 4h', {}, false],
-  ['idle: 8m', { idle: 8 * MIN }, true],
-  ['idle: 8m', { idle: 8 * MIN - 1 }, false],
-  ['idle: 8m', {}, false],
+  ['away: 10m to 4h', { when: 'back from afk', away: 10 * MIN }, true],
+  ['away: 10m to 4h', { when: 'back from afk', away: 240 * MIN }, true],
+  ['away: 10m to 4h', { when: 'back from afk', away: 10 * MIN - 1 }, false],
+  ['away: 10m to 4h', { when: 'back from afk', away: 240 * MIN + 1 }, false],
+  ['away: 10m to 4h', { when: 'back from afk' }, false],
+  ['idle: 8m', { when: 'idle in town', idle: 8 * MIN }, true],
+  ['idle: 8m', { when: 'idle in town', idle: 8 * MIN - 1 }, false],
+  ['idle: 8m', { when: 'idle in town' }, false],
 ])('%s with %o fits: %s', (condition, more, expected) => {
   expect(fits(condition, more)).toBe(expected)
 })
 
 it('only makes the face for a trigger with no lines', () => {
-  const d = make('## A\nwhen: death\nmood: laugh\ncooldown: 1m\nagain: More')
+  const d = make('## A\nwhen: death\nmood: laugh\nagain: More')
   const face = { trigger: 'A', mood: 'laugh', text: null, buttons: [] }
   expect(d.consider(death(), 0)).toEqual(face)
   expect(d.consider(death(), 1)).toEqual(face)
   expect(d.lastSpokeAt).toBeNull()
+})
+
+it('waits for the cooldown between faces, but not for the gap', () => {
+  const d = make('## A\nwhen: level up\nalways: yes\n- a\n## B\nwhen: death\ncooldown: 20m')
+  d.consider(level(), 0)
+  expect(d.consider(death(), 1)).not.toBeNull()
+  expect(d.consider(death(), 20 * MIN)).toBeNull()
+  expect(d.consider(death(), 20 * MIN + 1)).not.toBeNull()
+  d.setTalk('chatty')
+  expect(d.consider(death(), 30 * MIN)).toBeNull()
+  expect(d.consider(death(), 30 * MIN + 1)).not.toBeNull()
+  expect(d.lastSpokeAt).toBe(0)
+})
+
+/** Nothing happens in town from `since` on. Returns the minutes in which he did something. */
+function quiet(d: ReturnType<typeof make>, since: number, minutes: number) {
+  const done: [number, string][] = []
+  for (let now = since; now <= since + minutes * MIN; now += 1000) {
+    const say = d.consider(moment({ when: 'idle in town', place: 'town', idle: now - since }), now)
+    if (say) done.push([(now - since) / MIN, say.text ?? say.mood])
+  }
+  return done
+}
+
+it('makes one idle face in each quiet stretch, also with no cooldown', () => {
+  const d = make('## A\nwhen: idle in town\nidle: 2m\nmood: bored')
+  expect(quiet(d, 0, 30)).toEqual([[2, 'bored']])
+  expect(quiet(d, 40 * MIN, 30)).toEqual([[2, 'bored']])
+})
+
+it('still gives a tip after an idle face', () => {
+  const d = make('## Tip\nwhen: idle in town\nidle: 8m\ncooldown: 30m\n- Tip.\n## Face\nwhen: idle in town\nidle: 2m\nmood: bored')
+  expect(quiet(d, 0, 8)).toEqual([[2, 'bored'], [8, 'Tip.']])
 })
 
 it('says every line before repeating, and never the last one twice', () => {
@@ -150,10 +183,21 @@ it('fills in words, in the buttons too', () => {
   expect(d.consider(death({ values: { boss: 'the Maven' } }), 0)).toEqual({
     trigger: 'A',
     mood: 'idle',
-    text: 'the Maven won.',
-    buttons: [{ label: 'Blame the Maven', reply: 'the Maven did it.', onDeath: '{boss} again.' }],
+    text: 'The Maven won.',
+    buttons: [{ label: 'Blame the Maven', reply: 'The Maven did it.', onDeath: '{boss} again.' }],
     again: 'More',
   })
+})
+
+it('starts with a capital when the text starts with a word he fills in', () => {
+  const values = { boss: 'the Maven', reason: 'état' }
+  expect(fill('{boss} beat {boss}.', values)).toBe('The Maven beat the Maven.')
+  expect(fill('{reason}', values)).toBe('État')
+  expect(fill('so {boss} won.', values)).toBe('so the Maven won.')
+
+  const d = make('## A\nwhen: death\n- {boss} won.')
+  d.consider(death({ values }), 0)
+  expect(d.memory.used.A).toEqual(['{boss} won.'])
 })
 
 it('fills in the again label, and drops it when it needs an unknown word', () => {
@@ -177,7 +221,7 @@ it('says nothing and starts no cooldown when no line can be filled', () => {
   expect(d.consider(death(), 0)).toBeNull()
   expect(d.lastSpokeAt).toBeNull()
   expect(d.memory.used).toEqual({})
-  expect(d.consider(death({ values: { boss: 'the Maven' } }), 1)?.text).toBe('the Maven won.')
+  expect(d.consider(death({ values: { boss: 'the Maven' } }), 1)?.text).toBe('The Maven won.')
 })
 
 const COMEBACK = `## Tip
@@ -223,14 +267,14 @@ it('keeps only the latest comeback', () => {
 it('fills a comeback with the words of the death', () => {
   const d = make(COMEBACK)
   d.click({ label: 'B', onDeath: "{boss} didn't wait either." }, 0)
-  expect(d.consider(death({ values: { boss: 'the Maven' } }), 1)?.text).toBe("the Maven didn't wait either.")
+  expect(d.consider(death({ values: { boss: 'the Maven' } }), 1)?.text).toBe("The Maven didn't wait either.")
 })
 
 it('keeps a comeback it cannot fill yet, until it expires', () => {
   const d = make(COMEBACK)
   d.click({ label: 'B', onDeath: '{boss} waited.' }, 0)
   expect(d.consider(death(), 1)?.text).toBe('normal')
-  expect(d.consider(death({ values: { boss: 'the Maven' } }), 2 * MIN)?.text).toBe('the Maven waited.')
+  expect(d.consider(death({ values: { boss: 'the Maven' } }), 2 * MIN)?.text).toBe('The Maven waited.')
 
   d.click({ label: 'B', onDeath: '{boss} waited.' }, 3 * MIN)
   expect(d.consider(death(), 5 * MIN)?.text).toBe('normal')

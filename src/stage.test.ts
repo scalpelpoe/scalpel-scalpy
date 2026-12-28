@@ -698,6 +698,20 @@ describe('the settings balloon', () => {
     expect(region()).toBeNull()
   })
 
+  it('stays open when he makes a face, and so does a question', () => {
+    const { him, stage } = setup('all')
+    for (const [open, words] of [[() => rightClick(him), 'How much?'], [() => stage.ask('Someone', vi.fn()), 'Was Someone you?']] as const) {
+      open()
+      vi.advanceTimersByTime(TOWN - 1000)
+      stage.say(line({ text: null, mood: 'bored' }))
+      expect(said()).toBe(words)
+      expect(mood()).toBe('bored')
+      vi.advanceTimersByTime(1000)
+      expect(balloon()).toBeNull()
+      expect(mood()).toBe('idle')
+    }
+  })
+
   it('keeps the browser menu away from the balloon too', () => {
     const { stage } = setup('all')
     stage.say(line())
