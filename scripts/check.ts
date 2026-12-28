@@ -1,10 +1,16 @@
 import { readFileSync } from 'node:fs'
-import { parseContent } from '../src/content.ts'
+import { type Problem, bossProblems, parseContent } from '../src/content.ts'
 
 const TOO_LONG = 160
 
-const source = readFileSync(new URL('../scalpy.md', import.meta.url), 'utf8')
+const read = (name: string) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
+const complain = (name: string, problems: Problem[]) => {
+  for (const { line, text } of problems) console.error(`${name} line ${line}: ${text}`)
+}
+
+const source = read('scalpy.md')
 const { triggers, problems } = parseContent(source)
+const bosses = bossProblems(read('bosses.txt'))
 
 source.split(/\r\n|\r|\n/).forEach((raw, index) => {
   const line = raw.trim()
@@ -15,9 +21,10 @@ source.split(/\r\n|\r|\n/).forEach((raw, index) => {
   }
 })
 
-for (const problem of problems) console.error(`scalpy.md line ${problem.line}: ${problem.text}`)
+complain('scalpy.md', problems)
+complain('bosses.txt', bosses)
 
-if (problems.length) {
+if (problems.length || bosses.length) {
   process.exitCode = 1
 } else {
   const lines = triggers.reduce((sum, trigger) => sum + trigger.lines.length, 0)

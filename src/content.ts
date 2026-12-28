@@ -1,10 +1,12 @@
+import { type Draft, lint } from './lint.ts'
+
 const MOODS = ['idle', 'tip', 'smug', 'laugh', 'shock', 'sad', 'cross', 'bored'] as const
 const EVENTS = [
   'death', 'suicide', 'level up', 'enter area', 'failed craft', 'item destroyed',
   'passive removed', 'trade accepted', 'back from afk', 'disconnect', 'idle in town', 'poke',
 ] as const
 const PLACES = ['town', 'map', 'boss'] as const
-export const WORDS = ['boss', 'level', 'reason', 'passive', 'map deaths', 'streak'] as const
+const WORDS = ['boss', 'level', 'reason', 'passive', 'map deaths', 'streak'] as const
 
 export type Mood = (typeof MOODS)[number]
 export type When = (typeof EVENTS)[number]
@@ -105,12 +107,30 @@ function closest<T extends string>(word: string, list: readonly T[]): T | undefi
   return best
 }
 
+const NEWLINE = /\r\n|\r|\n/
+const NOT_UNDERSTOOD = 'I don\'t understand this. A line he says starts with "- ".'
 const didYouMean = (word: string | undefined) => (word ? ` Did you mean "${word}"?` : '')
 
 function oneOf<T extends string>(list: readonly T[], value: string, what: string, report: Report) {
   const found = known(list, value)
   if (!found) report(`I don't know ${what}"${value}".${didYouMean(closest(value, list))}`)
   return found
+}
+
+function event(value: string, report: Report): When | undefined {
+  const found = known(EVENTS, value)
+  if (found) return found
+  const near = closest(value, EVENTS)
+  const [inside] = near ? [] : squash(value).toLowerCase().match(new RegExp(`\\b(${EVENTS.join('|')})\\b`)) ?? []
+  const hint = inside ? ` Use one event for each trigger, such as "when: ${inside}".` : didYouMean(near)
+  report(`I don't know "${value}".${hint}`)
+}
+
+function logText(value: string, report: Report): string | undefined {
+  const quoted = /^(?:["“”](.*)["“”]|['‘’](.*)['‘’])$/.exec(value)
+  const text = quoted ? quoted[1] ?? quoted[2] : value
+  if (text.trim()) return text
+  report('"log:" has nothing after it.')
 }
 
 function duration(value: string, report: Report): number | undefined {
@@ -180,8 +200,8 @@ function filled(text: string, words: readonly string[], report: Report): string 
 
 function setTrigger(trigger: Trigger, key: string, value: string, report: Report): void {
   switch (key) {
-    case 'when': trigger.when = oneOf(EVENTS, value, '', report); break
-    case 'log': trigger.log = value; break
+    case 'when': trigger.when = event(value, report); break
+    case 'log': trigger.log = logText(value, report); break
     case 'where': trigger.where = oneOf(PLACES, value, 'the place ', report); break
     case 'first visit': trigger.firstVisit = yesNo(value, report) ?? false; break
     case 'deaths in map': trigger.deathsInMap = counts(value, report); break
@@ -203,7 +223,7 @@ function setTrigger(trigger: Trigger, key: string, value: string, report: Report
 export function parseContent(source: string): Content {
   const settings = { ...DEFAULT_SETTINGS }
   const fixed = { ...DEFAULT_FIXED }
-  const triggers: Trigger[] = []
+  const drafts: Draft[] = []
   const problems: Problem[] = []
 
   let section: Section | 'unknown' | undefined
@@ -211,9 +231,8 @@ export function parseContent(source: string): Content {
   const seenTop = new Map<string, number>()
   const names = new Map<string, number>()
 
-  let trigger: Trigger | undefined
-  let triggerLine = 0
-  let triggerKeys = new Set<string>()
+  /** The trigger being read. */
+  let draft: Draft | undefined
   let askedToStart = false
   let line: Line | undefined
   // null is a third button, whose reply and on death are dropped with it
@@ -221,31 +240,38 @@ export function parseContent(source: string): Content {
 
   let number = 0
   const report: Report = (text) => problems.push({ line: number, text })
+  /** For a mistake in a trigger's settings: until it's fixed, nobody knows what the trigger fits. */
+  const reportSetting: Report = (text) => {
+    if (draft) draft.unsure = true
+    report(text)
+  }
 
   function endTrigger() {
-    if (trigger && !askedToStart) {
-      problems.push({ line: triggerLine, text: 'This trigger needs a "when:" or a "log:" to set it off.' })
+    if (draft && !askedToStart) {
+      problems.push({ line: draft.line, text: 'This trigger needs a "when:" or a "log:" to set it off.' })
     }
-    trigger = line = undefined
+    draft = line = undefined
     button = undefined
   }
 
   function startTrigger(name: string) {
     endTrigger()
     section = 'triggers'
-    triggerLine = number
-    triggerKeys = new Set()
     askedToStart = false
-    trigger = {
+    const trigger: Trigger = {
       name, firstVisit: false, mood: 'idle', cooldown: 0,
       always: false, comebacks: false, off: false, lines: [],
     }
-    triggers.push(trigger)
+    draft = { trigger, line: number, keys: new Map(), texts: [], unsure: false }
+    drafts.push(draft)
     if (!name) report('This trigger needs a name after the ##.')
     const first = names.get(name.toLowerCase())
     if (first) report(`There's already a trigger called "${name}" on line ${first}. Give this one another name.`)
     else if (name) names.set(name.toLowerCase(), number)
   }
+
+  const reportSection = (name: string) =>
+    report(`I don't know the section "${name}". A trigger starts with ##, and a note to yourself starts with >.`)
 
   function header(marks: string, name: string) {
     const exact = known(SECTIONS, name)
@@ -258,27 +284,43 @@ export function parseContent(source: string): Content {
     } else if (marks !== '#') {
       startTrigger(name)
     } else if (section === 'triggers') {
-      report(`I don't know the section "${name}". A trigger starts with ##.`)
+      reportSection(name)
       startTrigger(name)
     } else {
-      report(`I don't know the section "${name}". A trigger starts with ##.`)
+      reportSection(name)
       section = 'unknown'
     }
   }
 
+  /** Checks something he says, and keeps its place for the lint. */
+  function spoken(raw: string, onDeath = false): string {
+    const text = filled(raw, WORDS, report)
+    draft?.texts.push({ line: number, text, onDeath })
+    return text
+  }
+
   function bullet(text: string) {
-    if (!trigger) return report('A line he says goes inside a trigger, under a "## " name.')
-    line = { text: filled(text, WORDS, report), buttons: [] }
+    if (!draft) return report('A line he says goes inside a trigger, under a "## " name.')
+    line = { text: spoken(text), buttons: [] }
     button = undefined
-    if (text) trigger.lines.push(line)
+    if (text) draft.trigger.lines.push(line)
     else report('This line is empty.')
+  }
+
+  /** After a line he can't use, so its buttons don't land on the one before it. */
+  function dropLine() {
+    if (!line) return
+    line = { text: '', buttons: [] }
+    button = undefined
   }
 
   function dashedKey(key: string) {
     if (key === 'when' || key === 'log') askedToStart = true
     // the reply and on death under a dropped button must not land on the one before it
     if (key === 'button') button = null
-    report(`Take the "-" off the front of "${key}:".`)
+    else if (!LINE_KEYS.includes(key)) dropLine()
+    reportSetting(
+      `If this is a setting, take the "-" off the front of "${key}:". If he says this, start it with another word.`)
   }
 
   function lineKey(key: string, value: string) {
@@ -288,7 +330,7 @@ export function parseContent(source: string): Content {
         button = null
         return report('A line can have two buttons at most.')
       }
-      button = { label: filled(value, WORDS, report) }
+      button = { label: spoken(value) }
       line.buttons.push(button)
       return
     }
@@ -296,7 +338,7 @@ export function parseContent(source: string): Content {
     if (!button) return report(`"${key}:" needs a "button:" above it.`)
     const field = key === 'reply' ? 'reply' : 'onDeath'
     if (button[field] !== undefined) return report(`This button already has a "${key}:".`)
-    button[field] = filled(value, WORDS, report)
+    button[field] = spoken(value, key === 'on death')
   }
 
   /** True the first time a setting or fixed text is given. */
@@ -321,11 +363,11 @@ export function parseContent(source: string): Content {
       const near = closest(lower, here)
       // one problem is enough for a misspelled "when:"
       if (near === 'when' || near === 'log') askedToStart = true
-      const hint = near ? didYouMean(near) : trigger ? ' A line he says starts with "- ".' : ''
-      return report(`I don't know "${squash(rawKey)}".${hint}`)
+      const hint = near ? didYouMean(near) : draft ? ' A line he says starts with "- ".' : ''
+      return reportSetting(`I don't know "${squash(rawKey)}".${hint}`)
     }
     if (lower === 'when' || lower === 'log') askedToStart = true
-    if (!value) return report(`"${lower}:" has nothing after it.`)
+    if (!value) return reportSetting(`"${lower}:" has nothing after it.`)
 
     if (section === 'settings' && isSetting) {
       if (!firstTime(lower)) return
@@ -340,13 +382,13 @@ export function parseContent(source: string): Content {
     } else if (section === 'fixed text' && isFixed) {
       const key = lower as keyof FixedText
       if (firstTime(key)) fixed[key] = filled(value, key === 'ask name' ? ['name'] : [], report)
-    } else if (trigger && isLine) {
+    } else if (draft && isLine) {
       lineKey(lower, value)
-    } else if (trigger && isTrigger) {
-      if (line) return report(`"${lower}:" goes above the first "- " line. Is a "## " name missing?`)
-      if (triggerKeys.has(lower)) return report(`This trigger already has a "${lower}:". Is a "## " name missing?`)
-      triggerKeys.add(lower)
-      setTrigger(trigger, lower, value, report)
+    } else if (draft && isTrigger) {
+      if (line) return reportSetting(`"${lower}:" goes above the first "- " line. Is a "## " name missing?`)
+      if (draft.keys.has(lower)) return reportSetting(`This trigger already has a "${lower}:". Is a "## " name missing?`)
+      draft.keys.set(lower, number)
+      setTrigger(draft.trigger, lower, value, reportSetting)
     } else if (isSetting) {
       report(`"${lower}:" goes under "# Settings".`)
     } else if (isFixed) {
@@ -356,7 +398,7 @@ export function parseContent(source: string): Content {
     }
   }
 
-  for (const [index, raw] of source.split(/\r\n|\r|\n/).entries()) {
+  for (const [index, raw] of source.split(NEWLINE).entries()) {
     number = index + 1
     const text = raw.trim()
     if (!text || text.startsWith('>')) continue
@@ -368,11 +410,18 @@ export function parseContent(source: string): Content {
     }
     if (section === 'unknown') continue
 
-    const said = /^[-*•–—]\s*(.*)$/.exec(text)
-    if (said) {
-      const dashed = squash(/^([^:]*):/.exec(said[1])?.[1] ?? '').toLowerCase()
-      if (TRIGGER_KEYS.includes(dashed) || LINE_KEYS.includes(dashed)) dashedKey(dashed)
-      else bullet(said[1])
+    const dash = /^[-*•–—](\s*)(.*)$/.exec(text)
+    if (dash) {
+      const [, space, said] = dash
+      const dashed = squash(/^([^:]*):/.exec(said)?.[1] ?? '').toLowerCase()
+      if (TRIGGER_KEYS.includes(dashed) || LINE_KEYS.includes(dashed)) {
+        dashedKey(dashed)
+      } else if (space || !said) {
+        bullet(said)
+      } else {
+        dropLine()
+        report(NOT_UNDERSTOOD)
+      }
       continue
     }
 
@@ -384,10 +433,10 @@ export function parseContent(source: string): Content {
     const lower = squash(text).toLowerCase()
     const unfinished = [...TRIGGER_KEYS, ...LINE_KEYS, ...SETTING_KEYS.keys(), ...FIXED_KEYS]
       .find((key) => lower === key || lower.startsWith(`${key} `))
-    if (unfinished && trigger) {
-      report(`If he says this, start it with "- ". If it's a setting, put ":" after "${unfinished}".`)
+    if (unfinished && draft) {
+      reportSetting(`If he says this, start it with "- ". If it's a setting, put ":" after "${unfinished}".`)
     } else if (unfinished) report(`Put a ":" after "${unfinished}".`)
-    else report('I don\'t understand this. A line he says starts with "- ".')
+    else reportSetting(NOT_UNDERSTOOD)
   }
   endTrigger()
 
@@ -398,17 +447,31 @@ export function parseContent(source: string): Content {
     }
   }
 
+  problems.push(...lint(drafts))
   problems.sort((a, b) => a.line - b.line)
-  return { settings, triggers, fixed, problems }
+  return { settings, triggers: drafts.map((d) => d.trigger), fixed, problems }
+}
+
+/** One line of bosses.txt. Null for a note or a blank line, undefined for a mistake. */
+function readBoss(raw: string): { id: string; name: string } | null | undefined {
+  const text = raw.trim()
+  if (!text || text.startsWith('>')) return null
+  const match = /^([^:\s]+)\s*:\s*(.+)$/.exec(text)
+  return match ? { id: match[1], name: match[2] } : undefined
 }
 
 /** Keys are lower-cased IDs. */
 export function parseBosses(source: string): Map<string, string> {
   const bosses = new Map<string, string>()
-  for (const raw of source.split(/\r\n|\r|\n/)) {
-    const match = /^\s*([^>:\s][^:]*):(.*)$/.exec(raw)
-    const name = match?.[2].trim()
-    if (match && name) bosses.set(match[1].trim().toLowerCase(), name)
+  for (const raw of source.split(NEWLINE)) {
+    const boss = readBoss(raw)
+    if (boss) bosses.set(boss.id.toLowerCase(), boss.name)
   }
   return bosses
 }
+
+export const bossProblems = (source: string): Problem[] =>
+  source.split(NEWLINE).flatMap((raw, index) => readBoss(raw) === undefined ? {
+    line: index + 1,
+    text: 'I don\'t understand this. A boss is "ID: name", with no spaces in the ID. A note starts with >.',
+  } : [])

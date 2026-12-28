@@ -1,0 +1,159 @@
+import { readFileSync } from 'node:fs'
+import { parseContent } from './content.ts'
+
+const problems = (triggers: string) => parseContent(`# Triggers\n${triggers}`).problems
+/** The first line of the body is line 3. */
+const inTrigger = (body: string) => problems(`## T\n${body}`)
+
+it('finds nothing in the starter file', () => {
+  expect(parseContent(readFileSync('scalpy.md', 'utf8')).problems).toEqual([])
+})
+
+describe('words', () => {
+  it.each([
+    ['death', '{level}', '{level} only works with "when: level up".'],
+    ['death', '{reason}', '{reason} only works with "when: failed craft" or "when: disconnect".'],
+    ['item destroyed', '{passive}', '{passive} only works with "when: passive removed".'],
+    ['level up', '{streak}', '{streak} only works with "when: death" or "when: suicide".'],
+    ['poke', '{ Map  Deaths }', '{map deaths} only works with "when: death" or "when: suicide".'],
+    ['idle in town', '{boss}', '{boss} doesn\'t work with "when: idle in town".'],
+    ['poke', '{boss}', '{boss} doesn\'t work with "when: poke".'],
+  ])('with %s, not %s', (when, word, text) => {
+    expect(inTrigger(`when: ${when}\n- Hm.\n- So ${word}, ${word}.`)).toEqual([{ line: 5, text }])
+  })
+
+  it.each([
+    ['level up', '{level} {boss}'],
+    ['failed craft', '{reason} {boss}'],
+    ['disconnect', '{reason} {boss}'],
+    ['passive removed', '{passive} {boss}'],
+    ['death', '{streak} {map deaths} {boss}'],
+    ['suicide', '{streak} {map deaths} {boss}'],
+    ['enter area', '{boss}'],
+  ])('with %s, %s', (when, words) => {
+    expect(inTrigger(`when: ${when}\nagain: ${words}\n- ${words}\n  button: ${words}\n  reply: ${words}`)).toEqual([])
+  })
+
+  it('looks in buttons, replies and the again label, wherever "when:" is', () => {
+    const found = inTrigger('again: {level}\nwhen: death\n- x\n  button: {level}\n  reply: {level}')
+    expect(found.map((p) => p.line)).toEqual([3, 6, 7])
+  })
+
+  it('takes any word in a trigger with only a log', () => {
+    expect(inTrigger('log: chest\n- {level} {boss} {streak}')).toEqual([])
+  })
+
+  it.each(['when: level up', 'when: poke', 'log: chest'])('knows only the words of a death on death, with %s', (start) => {
+    const body = (word: string) => `${start}\n- x\n  button: Ok\n  on death: So ${word}.`
+    for (const word of ['{boss}', '{streak}', '{map deaths}']) expect(inTrigger(body(word))).toEqual([])
+    expect(inTrigger(body('{level}'))).toEqual([
+      { line: 6, text: '{level} doesn\'t work in an "on death:". Only {boss}, {streak} and {map deaths} do.' },
+    ])
+  })
+
+  it('leaves a word he does not know to the parser', () => {
+    expect(inTrigger('when: poke\n- {bos}\n  button: Ok\n  on death: {bos}')).toHaveLength(2)
+  })
+})
+
+describe('conditions', () => {
+  it.each([
+    ['level up', 'deaths in map: 3', '"deaths in map:" only works with "when: death" or "when: suicide".'],
+    ['poke', 'deaths in a row: 3+', '"deaths in a row:" only works with "when: death" or "when: suicide".'],
+    ['idle in town', 'away: 1m to 2m', '"away:" only works with "when: back from afk".'],
+    ['death', 'idle: 0', '"idle:" only works with "when: idle in town".'],
+    ['poke', 'after level up: 2m', '"after level up:" doesn\'t work with "when: poke".'],
+    ['poke', 'after entering: 0', '"after entering:" doesn\'t work with "when: poke".'],
+    ['poke', 'first visit: yes', '"first visit:" doesn\'t work with "when: poke".'],
+    ['poke', 'log: chest', '"log:" doesn\'t work with "when: poke".'],
+    ['idle in town', 'log: chest', '"log:" doesn\'t work with "when: idle in town".'],
+  ])('with %s, not %s', (when, condition, text) => {
+    expect(inTrigger(`${condition}\nwhen: ${when}\n- x`)).toEqual([{ line: 3, text }])
+  })
+
+  it.each([
+    ['death', 'deaths in map: 3\ndeaths in a row: 3\nafter level up: 2m\nafter entering: 2m\nfirst visit: yes\nlog: slain'],
+    ['suicide', 'deaths in map: 3\ndeaths in a row: 3'],
+    ['back from afk', 'away: 1m to 2m\nlog: AFK'],
+    ['idle in town', 'idle: 1m\nafter level up: 1h\nafter entering: 1h\nfirst visit: yes'],
+    ['poke', 'first visit: no\ntimes: 3 in 30s\nwhere: town'],
+  ])('with %s, %j', (when, conditions) => {
+    expect(inTrigger(`when: ${when}\n${conditions}\n- x`)).toEqual([])
+  })
+
+  it('takes any condition in a trigger with only a log', () => {
+    expect(inTrigger('log: chest\nidle: 1m\naway: 1m to 2m\ndeaths in map: 3\n- x')).toEqual([])
+  })
+})
+
+describe('a trigger he never gets to', () => {
+  const pair = (first: string, second: string) => problems(`## First\n${first}\n\n## Second\n${second}`)
+  const lineOfSecond = (first: string) => 4 + first.split('\n').length
+  const never = (first: string, second: string) =>
+    expect(pair(first, second), `${first} / ${second}`).toEqual([{
+      line: lineOfSecond(first),
+      text: expect.stringMatching(/^He never gets to this trigger, because "First" on line 2 always fits first\. /),
+    }])
+  const fine = (first: string, second: string) => expect(pair(first, second), `${first} / ${second}`).toEqual([])
+
+  it('says what to do about it', () => {
+    expect(pair('when: death', 'when: death\nwhere: boss')[0].text).toBe(
+      'He never gets to this trigger, because "First" on line 2 always fits first. Move this one above it.')
+    expect(pair('when: death', 'when: death')[0].text).toBe(
+      'He never gets to this trigger, because "First" on line 2 always fits first. ' +
+      'Put their lines together, or narrow the first one down.')
+  })
+
+  it.each([
+    ['when: death\nwhere: map', 'when: death\nwhere: boss'],
+    ['when: death\nfirst visit: yes', 'when: death\nfirst visit: yes\nwhere: map'],
+    ['log: Chest', 'log: this chest is locked'],
+    ['log: slain', 'when: death\nlog: has been slain'],
+    ['when: death\ndeaths in map: 3+', 'when: death\ndeaths in map: 5'],
+    ['when: death\ndeaths in map: 3+', 'when: death\ndeaths in map: 4, 6+'],
+    ['when: death\ndeaths in a row: 3, 5, 8', 'when: death\ndeaths in a row: 5, 3'],
+    ['when: death\ndeaths in a row: 3, 4, 5+', 'when: death\ndeaths in a row: 3+'],
+    ['when: idle in town\nidle: 2m', 'when: idle in town\nidle: 8m'],
+    ['when: death\nafter level up: 2m', 'when: death\nafter level up: 1m'],
+    ['when: death\nafter entering: 20s', 'when: death\nafter entering: 20s\nwhere: boss'],
+    ['when: back from afk\naway: 10m to 4h', 'when: back from afk\naway: 10m to 2h'],
+    ['when: death\ntimes: 3 in 30s\ncooldown: 20m', 'when: death\nalways: yes'],
+  ])('%j hides %j', never)
+
+  it.each([
+    ['when: death', 'when: suicide'],
+    ['when: death', 'log: slain'],
+    ['log: slain', 'when: death'],
+    ['log: this chest is locked', 'log: chest'],
+    ['when: death\nwhere: boss', 'when: death\nwhere: map'],
+    ['when: death\nwhere: boss', 'when: death'],
+    ['when: death\nfirst visit: yes', 'when: death'],
+    ['when: death\ndeaths in map: 3', 'when: death\ndeaths in map: 3+'],
+    ['when: death\ndeaths in map: 3, 5', 'when: death\ndeaths in map: 3, 4'],
+    ['when: death\ndeaths in a row: 3, 5+', 'when: death\ndeaths in a row: 3+'],
+    ['when: death\ndeaths in a row: 3+', 'when: death\ndeaths in map: 3+'],
+    ['when: idle in town\nidle: 8m', 'when: idle in town\nidle: 2m'],
+    ['when: idle in town\nidle: 0', 'when: idle in town'],
+    ['when: death\nafter level up: 1m', 'when: death\nafter level up: 2m'],
+    ['when: death\nafter entering: 20s', 'when: death'],
+    ['when: back from afk\naway: 10m to 2h', 'when: back from afk\naway: 10m to 4h'],
+    ['when: back from afk\naway: 10m to 4h', 'when: back from afk\naway: 5m to 2h'],
+    ['when: death\noff: yes', 'when: death'],
+    ['when: death', 'when: death\noff: yes'],
+  ])('%j leaves room for %j', fine)
+
+  it('names the first one in the way, and looks past the ones between', () => {
+    const found = problems('## A\nwhen: poke\n## B\nwhen: death\n## C\nwhen: death\nwhere: map\n## D\nwhen: death\nwhere: boss')
+    expect(found.map((p) => [p.line, p.text.match(/"(.)" on line (\d+)/)?.slice(1)])).toEqual([[6, ['B', '4']], [9, ['B', '4']]])
+  })
+
+  it.each([
+    'where: cave', 'wheer: boss', 'where boss', 'where:', '- where: boss', '- x\nwhere: boss', 'deaths in map: three',
+  ])('blames no trigger whose settings are in doubt: %j', (bad) => {
+    expect(pair(`when: death\n${bad}`, 'when: death')).toHaveLength(1)
+  })
+
+  it('still blames one with a mistake in a line he says', () => {
+    expect(pair('when: death\n- {bos}', 'when: death').map((p) => p.line)).toEqual([4, 6])
+  })
+})

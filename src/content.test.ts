@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { parseBosses, parseContent } from './content.ts'
+import { bossProblems, parseBosses, parseContent } from './content.ts'
 
 const trigger = (body: string) => parseContent(`# Triggers\n\n## T\n${body}`).triggers[0]
 const problems = (source: string) => parseContent(source).problems
@@ -63,7 +63,8 @@ it('reads Windows line endings the same way', () => {
 it('forgives capitals, spacing and tabs', () => {
   const messy =
     '\uFEFF#triggers\n##  T  \n  When :  Level  UP \nMOOD:Smug\t\nAlways: Yes\nCooldown: 1H 30 min\nTimes: 3 IN 30 S\n' +
-    'Deaths In A Row: 3 +\n-No space, {Boss} and { map  deaths }\n\tButton: Ok\n\t\tOn Death:  Bye  \n-\tTabbed'
+    '-  Two spaces, {Boss} and { LEVEL }\n\tButton: Ok\n\t\tOn Death:  Bye  \n-\tTabbed\n' +
+    '##Second\nwhen:Death\nDeaths In A Row: 3 +\n- { map  deaths }'
   const c = parseContent(messy)
   expect(c.problems).toEqual([])
   expect(c.triggers[0]).toMatchObject({
@@ -73,12 +74,16 @@ it('forgives capitals, spacing and tabs', () => {
     always: true,
     cooldown: 5_400_000,
     times: { n: 3, within: 30_000 },
-    deathsInARow: [{ n: 3, orMore: true }],
   })
   expect(c.triggers[0].lines).toEqual([
-    { text: 'No space, {boss} and {map deaths}', buttons: [{ label: 'Ok', onDeath: 'Bye' }] },
+    { text: 'Two spaces, {boss} and {level}', buttons: [{ label: 'Ok', onDeath: 'Bye' }] },
     { text: 'Tabbed', buttons: [] },
   ])
+  expect(c.triggers[1]).toMatchObject({
+    name: 'Second',
+    deathsInARow: [{ n: 3, orMore: true }],
+    lines: [{ text: '{map deaths}' }],
+  })
 })
 
 it('points at a typo and keeps going', () => {
@@ -112,12 +117,12 @@ it.each([
   expect(inTrigger(body)[0].text).toContain(text)
 })
 
-it.each(['- button: Ok', '-button: Ok', '- Reply : Hm', '- on death: Told you.', '- mood: sad'])(
-  'wants the dash gone from %j',
+it.each(['- button: Ok', '-button: Ok', '- Reply : Hm', '- on death: Told you.', '- Mood: terrible.', '- Again: you died.'])(
+  'offers both readings of %j',
   (bad) => {
     const key = bad.slice(1).split(':')[0].trim().toLowerCase()
     const src = `when: poke\n- a\n${bad}`
-    expect(inTrigger(src)).toEqual([{ line: 6, text: `Take the "-" off the front of "${key}:".` }])
+    expect(inTrigger(src)).toEqual([{ line: 6, text: `If this is a setting, take the "-" off the front of "${key}:". If he says this, start it with another word.` }])
     expect(trigger(src)).toMatchObject({ mood: 'idle', lines: [{ text: 'a', buttons: [] }] })
   },
 )
@@ -127,6 +132,52 @@ it('reports each dashed key, and drops what belongs to a dashed button', () => {
   const src = 'when: poke\n- a\nbutton: A\n- button: B\nreply: b'
   expect(inTrigger(src).map((p) => p.line)).toEqual([7])
   expect(trigger(src).lines[0].buttons).toEqual([{ label: 'A' }])
+})
+
+it.each(['---', '***', '**Note** to self', '-text', '-Hi: you', '—text'])('does not say %j', (bad) => {
+  const text = 'I don\'t understand this. A line he says starts with "- ".'
+  expect(inTrigger(`when: poke\n- a\n${bad}`)).toEqual([{ line: 6, text }])
+  expect(inTrigger(`${bad}\nwhen: poke\n- a`)).toEqual([{ line: 4, text }])
+  expect(problems(`# Settings\n${bad}\ngap: 1m`)).toEqual([{ line: 2, text }])
+  expect(trigger(`when: poke\n- a\n${bad}`).lines).toEqual([{ text: 'a', buttons: [] }])
+})
+
+it.each(['-text', '- Again: text'])('keeps the buttons under %j off the line before it', (bad) => {
+  const src = `when: poke\n- a\nbutton: A\nbutton: B\n${bad}\nbutton: C\nreply: c`
+  expect(inTrigger(src).map((p) => p.line)).toEqual([8])
+  expect(trigger(src).lines).toEqual([{ text: 'a', buttons: [{ label: 'A' }, { label: 'B' }] }])
+})
+
+it.each([
+  ['"This chest is locked"', 'This chest is locked'],
+  ["'It's locked'", "It's locked"],
+  ['“This chest is locked”', 'This chest is locked'],
+  ['‘It’s locked’', 'It’s locked'],
+  ['The "chest" is locked', 'The "chest" is locked'],
+  ['"Chest" is locked', '"Chest" is locked'],
+])('takes the quotes off a whole log value: %s', (value, log) => {
+  expect(inTrigger(`log: ${value}\n- x`)).toEqual([])
+  expect(trigger(`log: ${value}\n- x`).log).toBe(log)
+})
+
+it.each(['""', '“ ”'])('wants something between the quotes of log: %s', (value) => {
+  expect(inTrigger(`log: ${value}\n- x`)).toEqual([{ line: 4, text: '"log:" has nothing after it.' }])
+})
+
+it.each([
+  ['death, suicide', 'death'],
+  ['Suicide or  Level  Up', 'suicide'],
+  ['trade accepted/sucide', 'trade accepted'],
+])('wants one event for each trigger, not %j', (value, first) => {
+  expect(inTrigger(`when: ${value}\n- x`)).toEqual([
+    { line: 4, text: `I don't know "${value}". Use one event for each trigger, such as "when: ${first}".` },
+  ])
+})
+
+it('says how a note starts when a # is not a section', () => {
+  const text = 'I don\'t know the section "note". A trigger starts with ##, and a note to yourself starts with >.'
+  expect(problems('# Settings\n# note\ngap: 1m')).toEqual([{ line: 2, text }])
+  expect(problems('# Triggers\n## A\nwhen: poke\n# note\nwhen: death')).toEqual([{ line: 4, text }])
 })
 
 it('does not also ask for a "when:" that only has a dash in front', () => {
@@ -182,7 +233,7 @@ it('reports fixed text that is missing, in line order', () => {
 })
 
 it('copes with a misspelled or missing section', () => {
-  const c = parseContent('# Trigers\n## A\nwhen: poke\n# B\nwhen: poke')
+  const c = parseContent('# Trigers\n## A\nwhen: poke\n# B\nwhen: death')
   expect(c.triggers.map((t) => t.name)).toEqual(['A', 'B'])
   expect(c.problems.map((p) => p.line)).toEqual([1, 4])
   expect(problems('gap: 1m')[0].line).toBe(1)
@@ -197,5 +248,13 @@ it('never throws', () => {
 
 it('reads boss names', () => {
   expect(parseBosses('> note\nMavenBoss: the Maven').get('mavenboss')).toBe('the Maven')
+  expect(bossProblems(readFileSync('bosses.txt', 'utf8'))).toEqual([])
   expect(parseBosses(readFileSync('bosses.txt', 'utf8')).get('1_labyrinth_boss_1')).toBe('Izaro')
+})
+
+it('points at the lines in bosses.txt that name no boss', () => {
+  const source = '\uFEFF> note\r\n\r\n  MavenBoss : the Maven\r\nMavenBoss the Maven\r\nMavenBoss:\r\n: the Maven\r\nthe Maven: MavenBoss\r\n# Bosses'
+  expect(bossProblems(source).map((p) => p.line)).toEqual([4, 5, 6, 7, 8])
+  expect(bossProblems(source)[0].text).toBe('I don\'t understand this. A boss is "ID: name", with no spaces in the ID. A note starts with >.')
+  expect([...parseBosses(source)]).toEqual([['mavenboss', 'the Maven']])
 })
