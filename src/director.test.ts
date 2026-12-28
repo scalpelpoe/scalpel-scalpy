@@ -1,0 +1,275 @@
+import { parseContent } from './content.ts'
+import { createDirector, type Memory } from './director.ts'
+import type { Moment } from './tracker.ts'
+
+const MIN = 60_000
+
+function content(triggers: string) {
+  const parsed = parseContent(`# Triggers\n\n${triggers}`)
+  expect(parsed.problems).toEqual([])
+  return parsed
+}
+const make = (triggers: string, memory: Memory = { used: {}, talk: 'normal' }, random = () => 0) =>
+  createDirector(content(triggers), memory, random)
+
+const moment = (more: Partial<Moment> = {}): Moment => ({ place: 'map', visits: 1, values: {}, ...more })
+const death = (more: Partial<Moment> = {}) => moment({ when: 'death', ...more })
+const level = (more: Partial<Moment> = {}) => moment({ when: 'level up', ...more })
+
+/** One trigger with no lines, so a fit is a face and a miss is null. */
+const fits = (condition: string, more: Partial<Moment>) =>
+  make(`## T\nwhen: death\n${condition}`).consider(death(more), 0) !== null
+
+it('uses the first trigger that fits', () => {
+  const d = make('## A\nwhen: death\nmood: laugh\n- upper\n## B\nwhen: death\n- lower')
+  expect(d.consider(death(), 0)).toEqual({ trigger: 'A', mood: 'laugh', text: 'upper', buttons: [] })
+})
+
+it('stays quiet when the winner is on cooldown', () => {
+  const d = make('## A\nwhen: death\ncooldown: 20m\nalways: yes\n- upper\n## B\nwhen: death\nalways: yes\n- lower')
+  d.consider(death(), 0)
+  expect(d.consider(death(), MIN)).toBeNull()
+  expect(d.consider(death(), 20 * MIN)?.text).toBe('upper')
+})
+
+it('waits for the gap between lines', () => {
+  const d = make('## A\nwhen: death\n- a\n## B\nwhen: level up\n- b')
+  d.consider(death(), 0)
+  expect(d.consider(level(), 2 * MIN)).toBeNull()
+  expect(d.consider(level(), 3 * MIN)?.text).toBe('b')
+})
+
+it('ignores the gap with always', () => {
+  const d = make('## A\nwhen: death\n- a\n## B\nwhen: level up\nalways: yes\n- b\n## C\nwhen: poke\n- c')
+  d.consider(death(), 0)
+  expect(d.consider(level(), 1000)?.text).toBe('b')
+  expect(d.lastSpokeAt).toBe(1000)
+  expect(d.consider(moment({ when: 'poke' }), 3 * MIN)).toBeNull()
+})
+
+it('counts times, even while on cooldown', () => {
+  const triggers = '## A\nwhen: failed craft\ntimes: 3 in 30s\ncooldown: 1m\nalways: yes\n- a'
+  const fail = moment({ when: 'failed craft' })
+  const d = make(triggers)
+  expect(d.consider(fail, 0)).toBeNull()
+  expect(d.consider(fail, 1000)).toBeNull()
+  expect(d.consider(fail, 2000)?.text).toBe('a')
+  for (const t of [50_000, 55_000]) expect(d.consider(fail, t)).toBeNull()
+  expect(d.consider(fail, 62_000)?.text).toBe('a')
+
+  const late = make(triggers)
+  late.consider(fail, 0)
+  late.consider(fail, 20_000)
+  expect(late.consider(fail, 31_000)).toBeNull()
+
+  const exact = make(triggers)
+  exact.consider(fail, 0)
+  exact.consider(fail, 1000)
+  expect(exact.consider(fail, 30_000)).toBeNull()
+})
+
+it('only counts times for the winner', () => {
+  const d = make('## A\nwhen: death\nwhere: boss\n- a\n## B\nwhen: death\ntimes: 2 in 1m\n- b')
+  expect(d.consider(death({ place: 'boss' }), 0)?.text).toBe('a')
+  expect(d.consider(death(), 4 * MIN)).toBeNull()
+})
+
+it('reads 3+ as three or more', () => {
+  expect(fits('deaths in a row: 3+', { deathsInARow: 4 })).toBe(true)
+  expect(fits('deaths in a row: 3, 5', { deathsInARow: 4 })).toBe(false)
+  expect(fits('deaths in a row: 3, 5', { deathsInARow: 5 })).toBe(true)
+  expect(fits('deaths in map: 3', { deathsInMap: 3 })).toBe(true)
+})
+
+it.each<[string, Partial<Moment>, boolean]>([
+  ['where: map', { place: 'boss' }, true],
+  ['where: map', { place: 'town' }, false],
+  ['where: boss', { place: 'map' }, false],
+  ['first visit: yes', { visits: 1 }, true],
+  ['first visit: yes', { visits: 2 }, false],
+  ['deaths in map: 3', {}, false],
+  ['deaths in a row: 1+', {}, false],
+  ['after level up: 2m', { sinceLevelUp: 2 * MIN - 1 }, true],
+  ['after level up: 2m', { sinceLevelUp: 2 * MIN }, false],
+  ['after level up: 2m', {}, false],
+  ['after entering: 20s', { sinceEntering: 19_999 }, true],
+  ['after entering: 20s', { sinceEntering: 20_000 }, false],
+  ['after entering: 20s', {}, false],
+  ['away: 10m to 4h', { away: 10 * MIN }, true],
+  ['away: 10m to 4h', { away: 240 * MIN }, true],
+  ['away: 10m to 4h', { away: 10 * MIN - 1 }, false],
+  ['away: 10m to 4h', { away: 240 * MIN + 1 }, false],
+  ['away: 10m to 4h', {}, false],
+  ['idle: 8m', { idle: 8 * MIN }, true],
+  ['idle: 8m', { idle: 8 * MIN - 1 }, false],
+  ['idle: 8m', {}, false],
+])('%s with %o fits: %s', (condition, more, expected) => {
+  expect(fits(condition, more)).toBe(expected)
+})
+
+it('only makes the face for a trigger with no lines', () => {
+  const d = make('## A\nwhen: death\nmood: laugh\ncooldown: 1m\nagain: More')
+  const face = { trigger: 'A', mood: 'laugh', text: null, buttons: [] }
+  expect(d.consider(death(), 0)).toEqual(face)
+  expect(d.consider(death(), 1)).toEqual(face)
+  expect(d.lastSpokeAt).toBeNull()
+})
+
+it('says every line before repeating, and never the last one twice', () => {
+  const triggers = '## A\nwhen: death\nalways: yes\n- one\n- two\n- three'
+  for (const random of [() => 0, () => 0.999]) {
+    const d = make(triggers, undefined, random)
+    const said = [0, 1, 2, 3].map((t) => d.consider(death(), t)!.text)
+    expect(new Set(said.slice(0, 3)).size).toBe(3)
+    expect(said).toContain(said[3])
+    expect(said[3]).not.toBe(said[2])
+    expect(d.memory.used.A).toEqual([said[3]])
+  }
+})
+
+it('repeats a single line', () => {
+  const d = make('## A\nwhen: death\nalways: yes\n- one')
+  d.consider(death(), 0)
+  expect(d.consider(death(), 1)?.text).toBe('one')
+})
+
+it('remembers used lines without touching what it was given', () => {
+  const memory: Memory = { used: { A: ['one {level}'] }, talk: 'normal' }
+  const d = make('## A\nwhen: level up\n- one {level}\n- two {level}', memory)
+  expect(d.consider(level({ values: { level: '9' } }), 0)?.text).toBe('two 9')
+  expect(d.memory).toEqual({ used: { A: ['one {level}', 'two {level}'] }, talk: 'normal' })
+  d.setTalk('chatty')
+  expect(d.memory.talk).toBe('chatty')
+  expect(memory).toEqual({ used: { A: ['one {level}'] }, talk: 'normal' })
+})
+
+it('fills in words, in the buttons too', () => {
+  const d = make(
+    '## A\nwhen: death\nagain: More\n- {boss} won.\n  button: Blame {boss}\n  reply: {boss} did it.\n  on death: {boss} again.',
+  )
+  expect(d.consider(death({ values: { boss: 'the Maven' } }), 0)).toEqual({
+    trigger: 'A',
+    mood: 'idle',
+    text: 'the Maven won.',
+    buttons: [{ label: 'Blame the Maven', reply: 'the Maven did it.', onDeath: 'the Maven again.' }],
+    again: 'More',
+  })
+})
+
+it('skips lines that need a word it does not know', () => {
+  const d = make('## A\nwhen: death\n- {boss} won.\n- Ouch.\n  button: Blame {boss}\n- Splat.')
+  expect(d.consider(death(), 0)?.text).toBe('Splat.')
+})
+
+it('says nothing and starts no cooldown when no line can be filled', () => {
+  const d = make('## A\nwhen: death\ncooldown: 20m\n- {boss} won.')
+  expect(d.consider(death(), 0)).toBeNull()
+  expect(d.lastSpokeAt).toBeNull()
+  expect(d.memory.used).toEqual({})
+  expect(d.consider(death({ values: { boss: 'the Maven' } }), 1)?.text).toBe('the Maven won.')
+})
+
+const COMEBACK = `## Tip
+when: idle in town
+idle: 0
+- Stand still.
+  button: Ok
+  on death: He did not.
+## Death
+when: death
+comebacks: yes
+cooldown: 1m
+always: yes
+again: More
+- normal`
+
+function clicked(at: number) {
+  const d = make(COMEBACK)
+  const tip = d.consider(moment({ when: 'idle in town', idle: 0 }), 0)!
+  expect(d.click(tip.buttons[0], at)).toBeNull()
+  return d
+}
+
+it('uses a saved comeback once', () => {
+  const d = clicked(1000)
+  expect(d.consider(death(), 2000)).toEqual({ trigger: 'Death', mood: 'idle', text: 'He did not.', buttons: [] })
+  expect(d.lastSpokeAt).toBe(2000)
+  expect(d.memory.used.Death).toBeUndefined()
+  expect(d.consider(death(), 3000)).toBeNull()
+  expect(d.consider(death(), 2 * MIN)?.text).toBe('normal')
+})
+
+it('lets a comeback expire', () => {
+  expect(clicked(0).consider(death(), 11 * MIN)?.text).toBe('normal')
+})
+
+it('keeps only the latest comeback', () => {
+  const d = clicked(0)
+  d.click({ label: 'B', onDeath: 'second' }, 1)
+  expect(d.consider(death(), 2)?.text).toBe('second')
+})
+
+it('replies to a click', () => {
+  const d = make('')
+  expect(d.click({ label: 'A', reply: 'Sure.' }, 5)).toBe('Sure.')
+  expect(d.lastSpokeAt).toBe(5)
+})
+
+it('only speaks about deaths and pokes when asked to', () => {
+  const d = make(
+    '## D\nwhen: death\n- d\n## S\nwhen: suicide\nalways: yes\n- s\n## P\nwhen: poke\nalways: yes\n- p\n' +
+      '## L\nwhen: level up\nalways: yes\n- l\n## Own\nlog: chest\nalways: yes\n- c',
+    { used: {}, talk: 'deaths' },
+  )
+  expect(d.consider(death(), 0)?.text).toBe('d')
+  expect(d.consider(moment({ when: 'suicide' }), 0)?.text).toBe('s')
+  expect(d.consider(moment({ when: 'poke' }), 0)?.text).toBe('p')
+  expect(d.consider(level(), 0)).toBeNull()
+  expect(d.consider(moment({ text: 'chest' }), 0)).toBeNull()
+  d.setTalk('normal')
+  expect(d.consider(level(), 0)?.text).toBe('l')
+})
+
+it('halves cooldowns and the gap when chatty', () => {
+  const d = make('## A\nwhen: death\ncooldown: 20m\n- a\n## B\nwhen: level up\n- b', { used: {}, talk: 'chatty' })
+  d.consider(death(), 0)
+  expect(d.consider(level(), 90_000 - 1)).toBeNull()
+  expect(d.consider(level(), 90_000)?.text).toBe('b')
+  expect(d.consider(death(), 10 * MIN)?.text).toBe('a')
+})
+
+it('never fits a trigger that is off', () => {
+  expect(make('## A\nwhen: death\noff: yes\n- a').consider(death(), 0)).toBeNull()
+})
+
+it('matches your own trigger anywhere in the message, ignoring case', () => {
+  const d = make('## A\nlog: chest is locked\nalways: yes\n- a')
+  expect(d.consider(moment({ text: ': This Chest Is Locked.' }), 0)?.text).toBe('a')
+  expect(d.consider(moment({ text: 'nothing' }), 0)).toBeNull()
+  expect(d.consider(moment(), 0)).toBeNull()
+})
+
+it('needs both when and log if it has both', () => {
+  const d = make('## A\nwhen: death\nlog: slain\nalways: yes\n- a')
+  expect(d.consider(death({ text: 'x' }), 0)).toBeNull()
+  expect(d.consider(level({ text: 'slain' }), 0)).toBeNull()
+  expect(d.consider(death({ text: 'was slain' }), 0)?.text).toBe('a')
+})
+
+it('gives another line from the same trigger, ignoring cooldown and gap', () => {
+  const d = make('## A\nwhen: level up\ncooldown: 20m\nagain: More\n- one {level}\n- two {level}')
+  d.consider(level({ values: { level: '2' } }), 0)
+  d.consider(level({ values: { level: '3' } }), 1)
+  expect(d.another('A', 2)).toEqual({ trigger: 'A', mood: 'idle', text: 'two 3', buttons: [], again: 'More' })
+  expect(d.lastSpokeAt).toBe(2)
+  expect(d.another('A', 3)?.text).toBe('one 3')
+  expect(d.another('Nobody', 4)).toBeNull()
+})
+
+it('gives no other line when it could only repeat itself', () => {
+  const d = make('## A\nwhen: death\n- one\n- {boss} won.')
+  d.consider(death(), 0)
+  expect(d.another('A', 1)).toBeNull()
+  expect(d.lastSpokeAt).toBe(0)
+  expect(d.memory.used.A).toEqual(['one'])
+})
