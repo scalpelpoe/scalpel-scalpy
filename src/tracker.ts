@@ -20,7 +20,7 @@ export interface Tracker {
   handle(event: LogEvent, now: number): Fact | null
   /** The idle moment, or null when away, unfocused or not in town. */
   tick(now: number, lastSpokeAt: number | null): Moment | null
-  /** Returns the held death on yes, null on no. */
+  /** On yes, counts the held deaths and returns the latest. Null on no, or with none held. */
   answer(name: string, isMe: boolean): Moment | null
   readonly place: Moment['place']
   /** False after `[WINDOW] Lost focus`, true after `Gained focus`. Starts true. */
@@ -43,7 +43,7 @@ export function createTracker(o: {
   const notMine = new Set<string>()
   const party = new Set<string>()
   /** Deaths of names we're still asking about. Calling one counts it. */
-  const held = new Map<string, () => Moment>()
+  const held = new Map<string, (() => Moment)[]>()
   const visits = new Map<string, number>()
   /** Counted deaths, oldest first. */
   const deaths: { at: number; map: string }[] = []
@@ -118,7 +118,7 @@ export function createTracker(o: {
         const count = death(now, event.kind === 'slain' ? 'death' : 'suicide', text)
         if (isMine(name)) return { type: 'moment', moment: count() }
         if (party.has(name) || notMine.has(name)) return null
-        held.set(name, count)
+        held.set(name, [...(held.get(name) ?? []), count])
         return { type: 'ask', name }
       }
       case 'level':
@@ -166,16 +166,17 @@ export function createTracker(o: {
       return idle > IDLE_LIMIT ? null : moment(now, { when: 'idle in town', idle })
     },
     answer(name, isMe) {
-      const count = held.get(name)
-      if (!count) return null
+      const waiting = held.get(name)
       if (!isMe) {
-        notMine.add(name)
+        if (!mine.has(name)) notMine.add(name)
         held.delete(name)
         return null
       }
       mine.add(name)
+      if (!waiting) return null
       held.clear()
-      return count()
+      // In order, so each one counts towards the next.
+      return waiting.map((count) => count()).at(-1)!
     },
     get place() {
       return place

@@ -124,7 +124,7 @@ it('counts a held death at the time it happened', () => {
   expect(momentOf(send(t, 900, slain()))).toMatchObject({ deathsInMap: 3, deathsInARow: 3 })
 })
 
-it('answers with the newest held death', () => {
+it('returns the newest held death', () => {
   const t = make()
   feed(t, [[0, area('MapStrand', 5)], [1, slain('Newchar')], [2, area('MapStrand', 6)]])
   expect(send(t, 5, slain('Newchar'))).toEqual({ type: 'ask', name: 'Newchar' })
@@ -140,18 +140,42 @@ it('no is remembered', () => {
   expect(momentOf(send(t, 2, slain()))?.deathsInARow).toBe(1)
 })
 
-it('has nothing to answer for a name it never asked about', () => {
+it('counts every held death of a name on a yes', () => {
   const t = make()
-  expect(t.answer('Nobody', true)).toBeNull()
-  expect(t.names()).toEqual(['Testchar'])
+  feed(t, [[0, area('MapStrand', 5)], [1, slain('Newchar')], [100, slain('Newchar')]])
+  expect(t.answer('Newchar', true)).toMatchObject({ deathsInMap: 2, deathsInARow: 2 })
+  expect(momentOf(send(t, 200, slain('Newchar')))).toMatchObject({ deathsInMap: 3, deathsInARow: 3 })
+})
+
+it('saves a yes with nothing held', () => {
+  const t = make()
+  expect(t.answer('Newchar', true)).toBeNull()
+  expect(t.names()).toEqual(['Testchar', 'Newchar'])
+  expect(momentOf(send(t, 0, slain('Newchar')))?.when).toBe('death')
+})
+
+it('remembers a no with nothing held', () => {
+  const t = make()
+  expect(t.answer('Other', false)).toBeNull()
+  expect(send(t, 0, slain('Other'))).toBeNull()
+})
+
+it("ignores a no about one of the player's names", () => {
+  const t = make()
+  t.answer('Testchar', false)
+  t.forgetNames()
+  expect(send(t, 0, slain())).toEqual({ type: 'ask', name: 'Testchar' })
+  t.answer('Testchar', true)
+  t.answer('Testchar', false)
+  expect(momentOf(send(t, 1, slain()))?.when).toBe('death')
 })
 
 it('drops the other waiting death on a yes, without calling it someone else', () => {
   const t = make()
   feed(t, [[0, slain('Newchar')], [1, slain('Altchar')]])
   expect(t.answer('Newchar', true)).not.toBeNull()
-  expect(t.answer('Altchar', true)).toBeNull()
   expect(send(t, 2, slain('Altchar'))).toEqual({ type: 'ask', name: 'Altchar' })
+  expect(t.answer('Altchar', true)).toMatchObject({ deathsInARow: 2 })
 })
 
 it('forgets names, and answers about them', () => {
