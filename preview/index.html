@@ -5,17 +5,78 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Scalpy preview</title>
 <style>
-body { margin: 0; padding: 24px; background: #808080; color: #fff; font: 16px/1.5 system-ui, sans-serif }
-#moods { display: flex; flex-wrap: wrap; gap: 24px }
-figure { margin: 0; text-align: center }
-canvas { display: block; width: 240px }
-#big { margin-top: 24px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer }
-#big canvas { width: 480px }
+:root { color-scheme: light; --paper: #fff6b8; --ink: #17181f; --soft: #55564a; --rule: #8fb0d8; --grey: #c3c4c8; --red: #a81712; --blue: #1d3fbb; --teal: #00605f }
+* { box-sizing: border-box; min-width: 0 }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: #0b0c10; color: var(--ink); font: 15px/1.45 Tahoma, Verdana, Geneva, sans-serif }
+h1, h2, p, ul { margin: 0; padding: 0 }
+ul { list-style: none }
+button { font: inherit; color: inherit; cursor: pointer }
+button:focus-visible { outline: 3px solid var(--blue); outline-offset: -3px }
+[hidden] { display: none !important }
+
+#problems { flex: none; max-height: 30vh; overflow-y: auto; padding: 10px 20px; background: var(--red); color: #fff; overflow-wrap: anywhere }
+#problems li { padding: 2px 0 }
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr) }
+
+#list { overflow-y: auto; padding: 18px 20px 40px; background: var(--paper) }
+h1 { font-size: 26px; line-height: 1.15 }
+h1 + p { margin-top: 4px; color: var(--soft) }
+.trigger { margin-top: 26px }
+.trigger h2 { font-size: 18px; line-height: 1.25; overflow-wrap: anywhere }
+.tag { margin-left: 8px; padding: 1px 7px; border: 1px solid; font-size: 13px; font-weight: 400; vertical-align: 2px }
+.off { color: var(--soft) }
+.rules { margin-top: 3px; color: var(--soft); font-size: 14px; overflow-wrap: anywhere }
+.lines { margin-top: 8px; border-top: 1px solid var(--rule) }
+.lines > li { border-bottom: 1px solid var(--rule); overflow-wrap: anywhere }
+.play { display: block; width: 100%; padding: 8px 10px; border: 0; background: none; text-align: left; overflow-wrap: anywhere }
+.play:hover { background: #ffec83 }
+.play[aria-current=true] { background: #ffe14d; box-shadow: inset 4px 0 var(--red) }
+.extra { padding: 0 10px 8px 26px; font-size: 14px }
+.extra .play { display: inline; width: auto; padding: 1px 4px; color: var(--red); text-decoration: underline; text-underline-offset: 2px }
+
+#show { display: flex; flex-direction: column }
+#bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 12px; background: var(--grey) }
+#places { display: flex }
+.key { min-height: 36px; padding: 0 14px; background: var(--grey); border: 2px solid; border-color: #fff #55565c #55565c #fff }
+.key:active, .key[aria-pressed=true] { border-color: #55565c #fff #fff #55565c; background: #e4e5e8 }
+.key[aria-pressed=true] { font-weight: 700 }
+#rule { flex: 1 1 260px; min-height: 2.9em; display: flex; align-items: center; font-size: 14px; line-height: 1.45 }
+
+#scene {
+  position: relative; flex: 1; min-height: 0; overflow: hidden;
+  background:
+    radial-gradient(ellipse 55% 60% at 38% 48%, transparent, rgba(7, 7, 11, .93)),
+    repeating-linear-gradient(27deg, transparent 0 53px, #17130f 53px 55px),
+    repeating-linear-gradient(-27deg, transparent 0 53px, #17130f 53px 55px),
+    #57483a;
+}
+#stage { position: absolute; inset: 0 }
+#back { position: absolute; right: 24px; bottom: 24px }
+#note { flex: none; min-height: 4.1em; padding: 8px 12px; background: #17181f; color: #f1e6c0; font-size: 14px; overflow-wrap: anywhere }
+#moods { flex: none; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; padding: 8px; background: var(--teal) }
+.mood { padding: 4px 0; border: 0; border-radius: 6px; background: none; color: #fff; font-size: 14px; text-align: center }
+.mood:hover { background: #004544 }
+.mood:focus-visible { outline-color: #fff }
+.mood canvas { display: block; width: min(76px, 100%); margin: 0 auto 2px }
 </style>
 </head>
 <body>
-<div id="moods"></div>
-<button id="big"></button>
+<ul id="problems" role="alert" hidden></ul>
+<main>
+  <div id="list">
+    <h1>What Scalpy says</h1>
+    <p>Click a line to hear it. When you save scalpy.md, this page reloads.</p>
+  </div>
+  <section id="show" aria-label="Scalpy">
+    <div id="bar"><div id="places" role="group" aria-label="Where you are"></div><p id="rule"></p></div>
+    <div id="scene">
+      <div id="stage"></div>
+      <button id="back" class="key" type="button" hidden>Bring him back</button>
+    </div>
+    <p id="note" aria-live="polite"></p>
+    <div id="moods" role="group" aria-label="Moods"></div>
+  </section>
+</main>
 <script type="module" src="./preview.ts"></script>
 </body>
 </html>

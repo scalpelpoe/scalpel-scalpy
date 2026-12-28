@@ -42,7 +42,7 @@ function fits(t: Trigger, m: Moment): boolean {
 }
 
 /** Null if the text needs a word we don't know. */
-function fill(text: string, values: Values): string | null {
+export function fill(text: string, values: Values): string | null {
   let missing = false
   const filled = text.replace(/\{([^{}]*)\}/g, (whole, word: keyof Values) => {
     const value = Object.hasOwn(values, word) ? values[word] : undefined

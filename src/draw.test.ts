@@ -32,7 +32,7 @@ function setup({ width = 240, reducedMotion = false } = {}) {
   const media = { matches: reducedMotion }
   vi.stubGlobal('matchMedia', () => media)
   const canvas = document.createElement('canvas')
-  Object.defineProperty(canvas, 'clientWidth', { value: width })
+  Object.defineProperty(canvas, 'clientWidth', { value: width, configurable: true })
   const puppet = createPuppet(canvas)
   const redraws = () => contexts.get(canvas)!.clears()
   const redrawsIn = (ms: number) => {
@@ -185,6 +185,26 @@ it('sizes the backing store by CSS width and pixel ratio, in the shape of the ar
   expect(canvas.width).toBe(600)
   expect(canvas.height).toBe(Math.round((600 * ART.height) / ART.width))
   expect(canvas.style.aspectRatio).toBe('250 / 226')
+})
+
+it('draws at 1.5 times the CSS size at least', () => {
+  vi.stubGlobal('devicePixelRatio', 1)
+  const { canvas, puppet } = setup({ width: 300, reducedMotion: true })
+  puppet.start()
+  expect(canvas.width).toBe(450)
+})
+
+it('gives a canvas with no CSS width the width of the art, so it cannot grow', () => {
+  vi.stubGlobal('devicePixelRatio', 2)
+  const { canvas, puppet } = setup({ reducedMotion: true })
+  // as in a browser: without a CSS width it's as wide as its own pixels
+  Object.defineProperty(canvas, 'clientWidth', { get: () => parseFloat(canvas.style.width) || canvas.width })
+  puppet.start()
+  for (const mood of ['tip', 'sad'] as Mood[]) {
+    puppet.setMood(mood)
+    expect(canvas.style.width).toBe('250px')
+    expect(canvas.width).toBe(500)
+  }
 })
 
 it.each([

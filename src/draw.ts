@@ -502,10 +502,21 @@ function createPainter(canvas: HTMLCanvasElement, c: Context): (pose: Pose) => v
   const paper = newLayer(), figure = newLayer()
   let paperScale = 0
 
+  const currentScale = () => (canvas.clientWidth || ART.width) * Math.max(1.5, devicePixelRatio || 1) / ART.width
+
   return (pose) => {
-    const scale = (canvas.clientWidth || ART.width) * (devicePixelRatio || 1) / ART.width
+    let scale = currentScale()
+    const resized = scale !== paperScale
+    if (resized) {
+      canvas.width = Math.round(ART.width * scale)
+      if (currentScale() !== scale) {
+        // It has no CSS width, so it's as wide as its own pixels and would grow at every redraw.
+        canvas.style.width = `${ART.width}px`
+        scale = currentScale()
+      }
+    }
     const width = Math.round(ART.width * scale), height = Math.round(ART.height * scale)
-    if (scale !== paperScale) {
+    if (resized) {
       paperScale = scale
       for (const layer of [canvas, paper.canvas, figure.canvas]) {
         layer.width = width
