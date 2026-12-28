@@ -252,10 +252,25 @@ it('is not idle while away', () => {
 
 it('counts idle from the last thing he said, and gives up after 2 hours', () => {
   const t = make()
-  send(t, 100, town)
+  feed(t, [[100, town], [400, ': Something happened.']])
   expect(t.tick(700_000, 400_000)?.idle).toBe(300_000)
   expect(t.tick(700_000, 50_000)?.idle).toBe(600_000)
   expect(t.tick(100_000 + 7_200_001, null)).toBeNull()
+})
+
+it('gives one tip, then waits for something to happen', () => {
+  const t = make()
+  send(t, 0, town)
+  expect(t.tick(480_000, null)?.idle).toBe(480_000)
+  expect(t.tick(2_280_000, 480_000)).toBeNull()
+  send(t, 2_300, '[WINDOW] Gained focus')
+  expect(t.tick(2_300_000, 480_000)?.idle).toBe(1_820_000)
+})
+
+it('can be idle again after a line said in reaction to an event', () => {
+  const t = make()
+  send(t, 0, town)
+  expect(t.tick(480_000, 0)?.idle).toBe(480_000)
 })
 
 it('is back once you enter an area, with no welcome back', () => {

@@ -54,6 +54,7 @@ export function createReplay(content: Content, bosses: Map<string, string>, opti
   let said = 0
   let faces = 0
   let last: number | undefined
+  let nextTick = 0
 
   const wanted = (line: string) => !until || line.slice(0, 10) <= until
 
@@ -82,12 +83,18 @@ export function createReplay(content: Content, bosses: Map<string, string>, opti
       const now = event && lineTime(line)
       if (!event || now === null) return
 
-      if (idle && last !== undefined) {
+      // The game ticks on its own timer, so messages don't restart the count. Log times are whole
+      // seconds; half a second off them, a tick never counts as a reaction to an event.
+      if (last === undefined) {
+        nextTick = now + TICK - 500
+      } else if (idle) {
         const end = Math.min(now, last + TICK_LIMIT)
-        for (let at = last + TICK; at < end; at += TICK) {
-          const moment = tracker.tick(at, director.lastSpokeAt)
-          if (moment) consider(moment, at)
+        for (; nextTick < end; nextTick += TICK) {
+          const moment = tracker.tick(nextTick, director.lastSpokeAt)
+          if (moment) consider(moment, nextTick)
         }
+        // Skip the ticks past the limit without running them.
+        if (nextTick < now) nextTick += Math.ceil((now - nextTick) / TICK) * TICK
       }
       last = now
 

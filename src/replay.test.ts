@@ -83,13 +83,24 @@ it('stops after the --until day', () => {
 
 it('ticks in town, unless idle is off', () => {
   const lines = [at('10:00:00', area('HideoutCanal', 1)), at('10:05:00', ': Something happened.')]
-  expect(run(lines).counts).toEqual({ Bored: 2 })
+  expect(run(lines).counts).toEqual({ Bored: 1 })
   expect(run(lines, { idle: false }).counts).toEqual({})
 })
 
-it('stops ticking after two hours', () => {
-  const lines = [at('10:00:00', area('HideoutCanal', 1)), at('23:00:00', ': Something happened.')]
-  expect(run(lines).said).toBeLessThanOrEqual(40)
+it('says one idle line into a quiet log, and another once something happens', () => {
+  const town = at('10:00:00', area('HideoutCanal', 1))
+  expect(run([town, at('23:00:00', ': Something happened.')]).said).toBe(1)
+  expect(run([
+    town, at('10:05:00', ': Something happened.'), at('10:10:00', ': Something happened.'),
+  ]).said).toBe(2)
+})
+
+it('keeps ticking while messages arrive faster than the ticks', () => {
+  const chatter = Array.from({ length: 60 }, (_, i) => {
+    const time = new Date(2026, 11, 27, 10, 0, (i + 1) * 10).toTimeString().slice(0, 8)
+    return at(time, ': Something happened.')
+  })
+  expect(run([at('10:00:00', area('HideoutCanal', 1)), ...chatter]).said).toBeGreaterThan(0)
 })
 
 it('measures hours of play and the busiest hour', () => {

@@ -18,7 +18,7 @@ export interface Moment {
 export type Fact = { type: 'moment'; moment: Moment } | { type: 'ask'; name: string }
 export interface Tracker {
   handle(event: LogEvent, now: number): Fact | null
-  /** The idle moment, or null when away, unfocused or not in town. */
+  /** The idle moment, or null when away, unfocused, not in town, or he has spoken since the last event. */
   tick(now: number, lastSpokeAt: number | null): Moment | null
   /** On yes, counts the held deaths and returns the latest. Null on no, or with none held. */
   answer(name: string, isMe: boolean): Moment | null
@@ -56,6 +56,7 @@ export function createTracker(o: {
   let levelledAt: number | undefined
   let awayAt: number | undefined
   let focused = true
+  let lastEventAt = 0
 
   const isMine = (name: string) => mine.has(name) || (!party.has(name) && !!o.assumeMine?.(name))
 
@@ -102,6 +103,7 @@ export function createTracker(o: {
 
   function handle(event: LogEvent, now: number): Fact | null {
     const { text } = event
+    lastEventAt = now
     switch (event.kind) {
       case 'area': {
         map = `${event.id} ${event.seed}`
@@ -162,6 +164,8 @@ export function createTracker(o: {
     handle,
     tick(now, lastSpokeAt) {
       if (place !== 'town' || !focused || awayAt !== undefined || enteredAt === undefined) return null
+      // Once he has spoken into a quiet log, nobody is there to hear more.
+      if (lastSpokeAt !== null && lastSpokeAt > lastEventAt) return null
       const idle = now - Math.max(enteredAt, lastSpokeAt ?? enteredAt)
       return idle > IDLE_LIMIT ? null : moment(now, { when: 'idle in town', idle })
     },
