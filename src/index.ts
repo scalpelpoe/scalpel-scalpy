@@ -29,10 +29,10 @@ function openInGame(ctx: ScalpelPluginContext): () => void {
       inBackground = false
       return
     }
-    if (!armed) return
     const kind = parseLine(line)?.kind
     if (kind === 'blur') inBackground = true
-    if (kind === 'focus' || (kind === 'area' && !inBackground)) {
+    if (kind === 'focus') inBackground = false
+    if (armed && !inBackground && (kind === 'focus' || kind === 'area')) {
       armed = false
       void open()
     }
@@ -40,7 +40,9 @@ function openInGame(ctx: ScalpelPluginContext): () => void {
 
   async function open(): Promise<void> {
     const hidden = await ctx.storage.get('hidden').catch(() => null)
-    if (hidden !== true && !unloaded && !isOverlayWindow) ctx.openOverlay()
+    // One read of the log can bring the focus and its loss together.
+    if (inBackground) armed = true
+    else if (hidden !== true && !unloaded && !isOverlayWindow) ctx.openOverlay()
   }
 
   return () => {

@@ -11,7 +11,7 @@ He isn't released yet, so you build him yourself. You need Node 22.18 or newer a
 3. Click **Load unpacked plugin** and pick the `dist` folder.
 4. Restart Scalpel.
 
-He shows up when you go to the game. After a change, run `npm run build` and click **Reload** next to his name in the same tab.
+He shows up when you go to the game. After a change, run `npm run build`, click **Reload** next to his name in the same tab, which copies the new files, and restart Scalpel. He's blank until the restart.
 
 **The game has to be in English.** He looks for English messages in the game log.
 
@@ -37,7 +37,7 @@ Everything he says, and when he says it, is in `scalpy.md`. The top of that file
 | `npm run check` | Looks for mistakes in `scalpy.md` and tells you which line they're on. |
 | `npm run replay` | Runs your own game logs through him and counts how often each trigger goes off. It only reads the logs. |
 
-To see your changes in the game, build and reload him as described under Install.
+To see your changes in the game, build, reload and restart as described under Install.
 
 ## Credits
 

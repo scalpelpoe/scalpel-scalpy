@@ -67,6 +67,25 @@ it('stays hidden, as it was stored when the game came up', async () => {
   expect(mocks.openOverlay).not.toHaveBeenCalled()
 })
 
+it('does not open over another program, and tries again', async () => {
+  const { send, mocks } = await setup()
+  send(FOCUS, BLUR)
+  await settle()
+  send(HIDEOUT)
+  await settle()
+  expect(mocks.openOverlay).not.toHaveBeenCalled()
+  send(FOCUS)
+  await settle()
+  expect(mocks.openOverlay).toHaveBeenCalledOnce()
+})
+
+it('opens when the game is back in front before the storage is read', async () => {
+  const { send, mocks } = await setup()
+  send(FOCUS, BLUR, FOCUS)
+  await settle()
+  expect(mocks.openOverlay).toHaveBeenCalledOnce()
+})
+
 it('opens again when only the game is restarted', async () => {
   const { send, mocks } = await setup()
   send(FOCUS)

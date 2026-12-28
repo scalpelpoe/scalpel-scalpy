@@ -211,6 +211,15 @@ describe('talking', () => {
     expect(said()).toBe('You died.')
   })
 
+  it('talks again after a launch, but not about the launch', async () => {
+    script.text = SCRIPT.replace('## Traded', '## Launch\nlog: LOG FILE OPENING\nalways: yes\n- Hello.\n\n## Traded')
+    const { send } = await setup({ recent: [HIDEOUT] })
+    send(BLUR, LAUNCH)
+    expect(said()).toBeNull()
+    send(slain())
+    expect(said()).toBe('You died.')
+  })
+
   it('still answers clicks after they took the focus', async () => {
     const { send } = await setup({ recent: [MAP] })
     send(slain('Newchar'), BLUR)
@@ -325,6 +334,18 @@ describe('starting up', () => {
     expect(said()).toBeNull()
   })
 
+  it('knows from old lines that a new launch is in front', async () => {
+    const { send } = await setup({ recent: [HIDEOUT, BLUR, LAUNCH] })
+    send(slain())
+    expect(said()).toBe('You died.')
+  })
+
+  it('knows from old lines that a new launch went to the background', async () => {
+    const { send } = await setup({ recent: [HIDEOUT, LAUNCH, BLUR] })
+    send(slain())
+    expect(said()).toBeNull()
+  })
+
   it('uses lines that arrive while loading, and says nothing about them', async () => {
     const host = fakeContext({ names: ['Testchar'] })
     let finish!: (lines: string[]) => void
@@ -338,7 +359,7 @@ describe('starting up', () => {
     expectNothingClickable({ region: () => host.regions.at(-1) })
   })
 
-  it('clears a region left over from before a reload at once', () => {
+  it('starts without a region, before anything is loaded', () => {
     const host = fakeContext()
     render(host)
     expect(host.regions).toEqual([null])
@@ -465,7 +486,7 @@ describe('hidden or not', () => {
     host.report(false)
     await wait()
     expect(host.regions.at(-1)).toBeNull()
-    expect(host.data.has('hidden')).toBe(false)
+    expect(host.data.get('hidden')).toBe(false)
     await hiddenIsStored(host.send)
     expect(host.data.get('hidden')).toBe(true)
   })
@@ -480,6 +501,41 @@ describe('hidden or not', () => {
       await hiddenIsStored(host.send)
       expect(host.data.get('hidden')).toBe(stored)
     })
+
+  it('stores no hide when he was removed', async () => {
+    const { report, data, send, mocks } = await setup({ recent: [HIDEOUT] })
+    data.clear()
+    mocks.set.mockClear()
+    report(false)
+    await hiddenIsStored(send)
+    expect(mocks.set).not.toHaveBeenCalled()
+  })
+
+  it('stores no hide when the storage cannot be read', async () => {
+    const { report, data, send, mocks } = await setup({ recent: [HIDEOUT] })
+    report(false)
+    mocks.get.mockRejectedValue(new Error('no'))
+    await hiddenIsStored(send)
+    expect(data.get('hidden')).toBe(false)
+  })
+
+  it('stores the first hide ever, also when he loaded in the background', async () => {
+    const { report, data, send } = await setup({ recent: [HIDEOUT], visible: false })
+    expect(data.get('hidden')).toBe(false)
+    report(false)
+    await hiddenIsStored(send)
+    expect(data.get('hidden')).toBe(true)
+  })
+
+  it('stores no hide when he is shown again while it reads the storage', async () => {
+    const { report, data, send } = await setup({ recent: [HIDEOUT] })
+    report(false)
+    await wait(5000)
+    send(CHAT)
+    report(true)
+    await wait()
+    expect(data.get('hidden')).toBe(false)
+  })
 
   it("doesn't make Go away stick", async () => {
     const { send, report, region, data, mocks } = await setup({ recent: [HIDEOUT] })
@@ -627,6 +683,32 @@ describe('cleanup', () => {
     expect(host.mocks.set.mock.calls.filter(([key]) => key === 'used')).toHaveLength(1)
   })
 
+  it('lets go of the mouse when Scalpel reloads his window, and never takes it back', async () => {
+    const host = await setup({ recent: [HIDEOUT] })
+    host.send(slain())
+    expect(host.region()).not.toBeNull()
+    window.dispatchEvent(new Event('pagehide'))
+    expect(host.region()).toBeNull()
+    const { length } = host.regions
+    host.send(HIDEOUT, slain())
+    host.report(true)
+    window.dispatchEvent(new Event('resize'))
+    await wait(20_000)
+    host.cleanup()
+    expect(host.regions).toHaveLength(length)
+    expect(host.mocks.unsubscribeLog).toHaveBeenCalledOnce()
+  })
+
+  it('takes no clicks when his window reloads while he loads', async () => {
+    const host = fakeContext()
+    host.mocks.getRecentLogLines.mockResolvedValue([HIDEOUT])
+    render(host)
+    window.dispatchEvent(new Event('pagehide'))
+    await wait(5000)
+    expect(host.regions.every((rect) => rect === null)).toBe(true)
+    expect(document.querySelector('.scalpy')).toBeNull()
+  })
+
   it('takes everything away', async () => {
     const host = await setup({ recent: [HIDEOUT] })
     host.send(slain())
@@ -634,6 +716,7 @@ describe('cleanup', () => {
     host.cleanup()
     expect(host.region()).toBeNull()
     const { length } = host.regions
+    window.dispatchEvent(new Event('pagehide'))
     expect(document.querySelector('.scalpy')).toBeNull()
     expect(host.visibilityHandlers.size).toBe(0)
     expect(vi.getTimerCount()).toBe(0)

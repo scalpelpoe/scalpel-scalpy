@@ -12,7 +12,8 @@ interface Saved {
   used: Record<string, string[]>
   talk: Talk
   position: { x: number; y: number } | null
-  hidden: boolean
+  /** Null: nothing is stored yet. */
+  hidden: boolean | null
 }
 
 const TALKS: Talk[] = ['deaths', 'normal', 'chatty']
@@ -23,7 +24,6 @@ const QUIT_LINES = 3000
 
 /** Runs him in the overlay window until the returned cleanup is called. */
 export function runOverlay(ctx: ScalpelPluginContext, container: HTMLElement): () => void {
-  // After a reload Scalpel still has the old region.
   ctx.setInteractiveRegion(null)
 
   let ended = false
@@ -34,7 +34,7 @@ export function runOverlay(ctx: ScalpelPluginContext, container: HTMLElement): (
 
   const stopLog = ctx.onLogLine((line) => {
     hiding.hear(line)
-    const event = parseLine(line)
+    const event = readEvent(line)
     if (!event) return
     if (scalpy) scalpy.hear(event)
     else early.push(event)
@@ -52,21 +52,33 @@ export function runOverlay(ctx: ScalpelPluginContext, container: HTMLElement): (
       ctx.isOverlayVisible().catch(() => false),
     ])
     if (ended) return
-    // Scalpel doesn't report the first time he's opened.
-    if (shown === undefined && isVisible) void save(ctx, 'hidden', false)
+    // Scalpel doesn't report the first time he's opened. And something must be stored for a later hide to count.
+    if ((shown === undefined && isVisible) || saved.hidden === null) void save(ctx, 'hidden', false)
     const visible = shown ?? (isVisible || !saved.hidden)
-    const events = [...recent.map(parseLine), ...early].filter((event) => event !== null)
+    const events = [...recent.map(readEvent), ...early].filter((event) => event !== null)
     scalpy = createScalpy(ctx, container, saved, visible, latest(ctx, events), hiding.leave)
   }
   start().catch((error) => ctx.log("Scalpy couldn't start.", error))
 
-  return () => {
+  function end(): void {
+    if (ended) return
     ended = true
+    // First, before anything that could go wrong: give the mouse back.
+    ctx.setInteractiveRegion(null)
+    window.removeEventListener('pagehide', end)
     stopLog()
     stopVisibility()
     scalpy?.destroy()
   }
+  // Reload in Scalpel's settings empties this window without calling the cleanup, and render doesn't run again until
+  // Scalpel restarts. Scalpel would keep the last region, and it would go on taking clicks, also in maps.
+  window.addEventListener('pagehide', end)
+  return end
 }
+
+/** A launch counts as a focus line: the game starts in front, and doesn't always say so. */
+const readEvent = (line: string): LogEvent | null =>
+  isLaunch(line) ? { kind: 'focus', text: '' } : parseLine(line)
 
 /**
  * Keeps `hidden` in the storage. Scalpel reports a closed game the same way as the hotkey, so a hide only counts
@@ -75,12 +87,22 @@ export function runOverlay(ctx: ScalpelPluginContext, container: HTMLElement): (
 function watchHiding(ctx: ScalpelPluginContext) {
   let hiddenAt: number | null = null
   let leaving = false
+  let reports = 0
+
+  async function store(): Promise<void> {
+    const report = reports
+    // Removing the plugin hides him too, and has already deleted the storage. Writing would bring it back.
+    const stored = await ctx.storage.get('hidden').catch(() => null)
+    if (stored !== null && report === reports) await save(ctx, 'hidden', true)
+  }
+
   return {
     /** He's being sent away, so the next hide isn't the hotkey. */
     leave() {
       leaving = true
     },
     report(visible: boolean) {
+      reports++
       hiddenAt = visible || leaving ? null : Date.now()
       leaving = false
       if (visible) void save(ctx, 'hidden', false)
@@ -91,7 +113,7 @@ function watchHiding(ctx: ScalpelPluginContext) {
         hiddenAt = null
       } else if (Date.now() - hiddenAt > QUIT_LINES) {
         hiddenAt = null
-        void save(ctx, 'hidden', true)
+        void store()
       }
     },
   }
@@ -271,7 +293,7 @@ async function load(ctx: ScalpelPluginContext): Promise<Saved> {
     used: Object.fromEntries(Object.entries(fields(used)).map(([trigger, lines]) => [trigger, strings(lines)])),
     talk: TALKS.find((known) => known === talk) ?? 'normal',
     position: point(position),
-    hidden: hidden === true,
+    hidden: hidden === null ? null : hidden === true,
   }
 }
 
