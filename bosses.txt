@@ -1,0 +1,51 @@
+> Boss arena ID, then the name he uses. The ID is the one in the game log.
+> Names come from Exile-UI (MIT licence, https://github.com/Lailloken/Exile-UI).
+
+> Path of Exile 1
+MapWorldsPrimordialBoss1: the Infinite Hunger
+MapWorldsPrimordialBoss2: the Black Star
+MapWorldsPrimordialBoss3: the Searing Exarch
+MapWorldsPrimordialBoss4: the Eater of Worlds
+MapWorldsShapersRealm: the Shaper
+MapWorldsElderArena: the Elder
+MapWorldsElderArenaUber: the Uber Elder
+MavenBoss: the Maven
+AtlasExilesBoss5: Sirus
+MapAtziri1: Atziri
+MapAtziri2: Uber Atziri
+HarvestLeagueBoss: Oshabi
+Synthesis_MapBoss: Cortex
+FaridunLeagueBoss: Saresh
+AbyssLeagueBoss3: Zorath
+AuguryLeagueBoss: the Coven Queen
+AzmeriLeagueBoss: the King in the Mists
+1_Labyrinth_boss_1: Izaro
+1_Labyrinth_boss_2: Izaro
+1_Labyrinth_boss_3: Izaro
+2_Labyrinth_boss_1: Izaro
+2_Labyrinth_boss_2: Izaro
+2_Labyrinth_boss_3: Izaro
+3_Labyrinth_boss_1: Izaro
+3_Labyrinth_boss_2: Izaro
+3_Labyrinth_boss_3: Izaro
+EndGame_Labyrinth_boss_1: Izaro
+EndGame_Labyrinth_boss_2: Izaro
+EndGame_Labyrinth_boss_3: Izaro
+
+> Path of Exile 2
+RitualLeagueBoss: the King in the Mists
+BreachDomain_01: Xesht
+MapUberBoss_Monolith: the Arbiter of Ash
+MapUberBoss_Divinity: the Arbiter of Divinity
+MapUberBoss_IronCitadel: Geonor
+MapUberBoss_IronCitadel_Quest: Geonor
+MapUberBoss_CopperCitadel: Jamanra
+MapUberBoss_StoneCitadel: Doryani
+MapUberBoss_StoneCitadel_Quest: Doryani
+MapUberBoss_JadeCitadel: Tavakai
+MapUberBoss_Ritual: the Bodach
+MapUberBoss_FallenStar: the Aberration
+ExpeditionSubArea_MedvedBoss: Medved
+ExpeditionSubArea_VoranaBoss: Vorana
+ExpeditionSubArea_UhtredBoss: Uhtred
+ExpeditionSubArea_OlrothBoss: Olroth
