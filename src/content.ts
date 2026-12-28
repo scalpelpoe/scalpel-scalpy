@@ -274,6 +274,13 @@ export function parseContent(source: string): Content {
     else report('This line is empty.')
   }
 
+  function dashedKey(key: string) {
+    if (key === 'when' || key === 'log') askedToStart = true
+    // the reply and on death under a dropped button must not land on the one before it
+    if (key === 'button') button = null
+    report(`Take the "-" off the front of "${key}:".`)
+  }
+
   function lineKey(key: string, value: string) {
     if (!line) return report(`"${key}:" needs a "- " line above it.`)
     if (key === 'button') {
@@ -363,7 +370,9 @@ export function parseContent(source: string): Content {
 
     const said = /^[-*•–—]\s*(.*)$/.exec(text)
     if (said) {
-      bullet(said[1])
+      const dashed = squash(/^([^:]*):/.exec(said[1])?.[1] ?? '').toLowerCase()
+      if (TRIGGER_KEYS.includes(dashed) || LINE_KEYS.includes(dashed)) dashedKey(dashed)
+      else bullet(said[1])
       continue
     }
 
@@ -375,7 +384,9 @@ export function parseContent(source: string): Content {
     const lower = squash(text).toLowerCase()
     const unfinished = [...TRIGGER_KEYS, ...LINE_KEYS, ...SETTING_KEYS.keys(), ...FIXED_KEYS]
       .find((key) => lower === key || lower.startsWith(`${key} `))
-    if (unfinished) report(`Put a ":" after "${unfinished}".`)
+    if (unfinished && trigger) {
+      report(`If he says this, start it with "- ". If it's a setting, put ":" after "${unfinished}".`)
+    } else if (unfinished) report(`Put a ":" after "${unfinished}".`)
     else report('I don\'t understand this. A line he says starts with "- ".')
   }
   endTrigger()

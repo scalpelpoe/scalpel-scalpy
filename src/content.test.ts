@@ -101,7 +101,7 @@ it.each([
   ['when: death\ntimes: often\n- x', '"often" isn\'t a number of times'],
   ['when: death\naway: 4h to 10m\n- x', '"4h to 10m" isn\'t a range'],
   ['when: death\ncooldown:\n- x', '"cooldown:" has nothing after it.'],
-  ['when: death\ncooldown 5m\n- x', 'Put a ":" after "cooldown".'],
+  ['when: death\ncooldown 5m\n- x', 'put ":" after "cooldown".'],
   ['when: death\nsay this\n- x', 'A line he says starts with "- ".'],
   ['when: death\ngap: 5m\n- x', '"gap:" goes under "# Settings".'],
   ['when: death\nwhen: poke\n- x', 'already has a "when:"'],
@@ -110,6 +110,42 @@ it.each([
   ['when: death\n-\n- x', 'This line is empty.'],
 ])('explains %j', (body, text) => {
   expect(inTrigger(body)[0].text).toContain(text)
+})
+
+it.each(['- button: Ok', '-button: Ok', '- Reply : Hm', '- on death: Told you.', '- mood: sad'])(
+  'wants the dash gone from %j',
+  (bad) => {
+    const key = bad.slice(1).split(':')[0].trim().toLowerCase()
+    const src = `when: poke\n- a\n${bad}`
+    expect(inTrigger(src)).toEqual([{ line: 6, text: `Take the "-" off the front of "${key}:".` }])
+    expect(trigger(src)).toMatchObject({ mood: 'idle', lines: [{ text: 'a', buttons: [] }] })
+  },
+)
+
+it('reports each dashed key, and drops what belongs to a dashed button', () => {
+  expect(inTrigger('when: poke\n- a\n- button: Ok\n- reply: Hm').map((p) => p.line)).toEqual([6, 7])
+  const src = 'when: poke\n- a\nbutton: A\n- button: B\nreply: b'
+  expect(inTrigger(src).map((p) => p.line)).toEqual([7])
+  expect(trigger(src).lines[0].buttons).toEqual([{ label: 'A' }])
+})
+
+it('does not also ask for a "when:" that only has a dash in front', () => {
+  expect(inTrigger('- when: poke').map((p) => p.line)).toEqual([4])
+})
+
+it('still says a line with another colon in it', () => {
+  expect(trigger('when: poke\n- Hi: "you"').lines[0].text).toBe('Hi: "you"')
+})
+
+it.each([
+  ['Off you go.', 'off'],
+  ['Idle hands.', 'idle'],
+  ['Log off already.', 'log'],
+  ['When you die, I laugh.', 'when'],
+])('offers both readings of %j', (said, key) => {
+  expect(inTrigger(`when: poke\n- a\n${said}`)).toEqual([
+    { line: 6, text: `If he says this, start it with "- ". If it's a setting, put ":" after "${key}".` },
+  ])
 })
 
 it('reports one problem for one misspelled "when"', () => {
