@@ -20,8 +20,8 @@ He shows up when you go to the game. After a change, run `npm run build` and cli
 - **In towns and hideouts** you can click him, drag him somewhere else, and use the buttons in his balloon. Right-click him to pick how much he talks, or to make him forget your characters.
 - **In maps** clicks go straight through him. The one exception is the balloon after a death: you can click it for 10 seconds, or until you change areas.
 - **The first time a character dies** he asks if it was you, because the log doesn't say. If you say yes, he remembers the name.
-- **Go away** hides him until you start Scalpel again.
-- **A hotkey** shows or hides him, and Scalpel remembers which. Set it in **Settings > Macros**, under **Plugin Hotkeys**: pick "Scalpy - Toggle Scalpy". It also brings him back after Go away.
+- **Go away** hides him until you start the game or Scalpel again.
+- **A hotkey** shows or hides him. If you hide him that way, he stays away until you press it again. Set it in **Settings > Macros**, under **Plugin Hotkeys**: pick "Scalpy - Toggle Scalpy". The hotkey also brings him back after Go away.
 
 ## Privacy
 

@@ -1,12 +1,12 @@
 import type { PluginTeardown, ScalpelPluginContext } from '@scalpelpoe/plugin-sdk'
-import { parseLine } from './log.ts'
+import { isLaunch, parseLine } from './log.ts'
 import { runOverlay } from './overlay.ts'
 
 // Scalpel loads this file twice: in its main window, where render never runs, and in the overlay window.
 let isOverlayWindow = false
 
 export default function activate(ctx: ScalpelPluginContext): PluginTeardown {
-  const teardown = openOnceInGame(ctx)
+  const teardown = openInGame(ctx)
   ctx.registerOverlay({ title: 'Scalpy', mode: 'annotation', hotkeyLabel: 'Toggle Scalpy' }, (container) => {
     isOverlayWindow = true
     return runOverlay(ctx, container)
@@ -14,26 +14,29 @@ export default function activate(ctx: ScalpelPluginContext): PluginTeardown {
   return teardown
 }
 
-function openOnceInGame(ctx: ScalpelPluginContext): () => void {
+/** Opens him once per launch of the game. */
+function openInGame(ctx: ScalpelPluginContext): () => void {
+  let armed = true
   let inBackground = false
-  let listening = true
   let unloaded = false
 
-  const unsubscribe = ctx.onLogLine((line) => {
-    if (isOverlayWindow) return stopListening()
+  // Never unsubscribed here: Scalpel does that on unload, and a second time would lower the count of listeners that
+  // all windows share, which could leave his overlay without log lines.
+  ctx.onLogLine((line) => {
+    if (unloaded || isOverlayWindow) return
+    if (isLaunch(line)) {
+      armed = true
+      inBackground = false
+      return
+    }
+    if (!armed) return
     const kind = parseLine(line)?.kind
     if (kind === 'blur') inBackground = true
     if (kind === 'focus' || (kind === 'area' && !inBackground)) {
-      stopListening()
+      armed = false
       void open()
     }
   })
-
-  function stopListening(): void {
-    if (!listening) return
-    listening = false
-    unsubscribe()
-  }
 
   async function open(): Promise<void> {
     const hidden = await ctx.storage.get('hidden').catch(() => null)
@@ -42,6 +45,5 @@ function openOnceInGame(ctx: ScalpelPluginContext): () => void {
 
   return () => {
     unloaded = true
-    stopListening()
   }
 }

@@ -3,7 +3,7 @@ import bossList from '../bosses.txt?raw'
 import script from '../scalpy.md?raw'
 import { type Mood, parseBosses, parseContent } from './content.ts'
 import { type Say, type Talk, createDirector } from './director.ts'
-import { type LogEvent, parseLine } from './log.ts'
+import { type LogEvent, isLaunch, parseLine } from './log.ts'
 import { clickable, createStage } from './stage.ts'
 import { type Moment, createTracker } from './tracker.ts'
 
@@ -18,6 +18,8 @@ interface Saved {
 const TALKS: Talk[] = ['deaths', 'normal', 'chatty']
 /** The log gives every area with an ID like these seed 1. */
 const TOWN_ID = /^Hideout|_town$/i
+/** Closing the game writes a few lines that Scalpel reads late. */
+const QUIT_LINES = 3000
 
 /** Runs him in the overlay window until the returned cleanup is called. */
 export function runOverlay(ctx: ScalpelPluginContext, container: HTMLElement): () => void {
@@ -28,17 +30,19 @@ export function runOverlay(ctx: ScalpelPluginContext, container: HTMLElement): (
   let scalpy: Scalpy | undefined
   const early: LogEvent[] = []
   let shown: boolean | undefined
+  const hiding = watchHiding(ctx)
 
   const stopLog = ctx.onLogLine((line) => {
+    hiding.hear(line)
     const event = parseLine(line)
     if (!event) return
     if (scalpy) scalpy.hear(event)
     else early.push(event)
   })
   const stopVisibility = ctx.onOverlayVisibility((visible) => {
-    if (scalpy) return scalpy.show(visible)
-    shown = visible
-    void save(ctx, 'hidden', !visible)
+    hiding.report(visible)
+    if (scalpy) scalpy.show(visible)
+    else shown = visible
   })
 
   async function start(): Promise<void> {
@@ -52,7 +56,7 @@ export function runOverlay(ctx: ScalpelPluginContext, container: HTMLElement): (
     if (shown === undefined && isVisible) void save(ctx, 'hidden', false)
     const visible = shown ?? (isVisible || !saved.hidden)
     const events = [...recent.map(parseLine), ...early].filter((event) => event !== null)
-    scalpy = createScalpy(ctx, container, saved, visible, latest(ctx, events))
+    scalpy = createScalpy(ctx, container, saved, visible, latest(ctx, events), hiding.leave)
   }
   start().catch((error) => ctx.log("Scalpy couldn't start.", error))
 
@@ -61,6 +65,35 @@ export function runOverlay(ctx: ScalpelPluginContext, container: HTMLElement): (
     stopLog()
     stopVisibility()
     scalpy?.destroy()
+  }
+}
+
+/**
+ * Keeps `hidden` in the storage. Scalpel reports a closed game the same way as the hotkey, so a hide only counts
+ * once the log shows that the game is still running.
+ */
+function watchHiding(ctx: ScalpelPluginContext) {
+  let hiddenAt: number | null = null
+  let leaving = false
+  return {
+    /** He's being sent away, so the next hide isn't the hotkey. */
+    leave() {
+      leaving = true
+    },
+    report(visible: boolean) {
+      hiddenAt = visible || leaving ? null : Date.now()
+      leaving = false
+      if (visible) void save(ctx, 'hidden', false)
+    },
+    hear(line: string) {
+      if (hiddenAt === null) return
+      if (isLaunch(line)) {
+        hiddenAt = null
+      } else if (Date.now() - hiddenAt > QUIT_LINES) {
+        hiddenAt = null
+        void save(ctx, 'hidden', true)
+      }
+    },
   }
 }
 
@@ -89,6 +122,7 @@ interface Scalpy {
 
 function createScalpy(
   ctx: ScalpelPluginContext, container: HTMLElement, saved: Saved, startVisible: boolean, startEvents: LogEvent[],
+  leave: () => void,
 ): Scalpy {
   const content = parseContent(script)
   const { settings, fixed } = content
@@ -100,8 +134,6 @@ function createScalpy(
   const director = createDirector(content, { used: saved.used, talk: saved.talk })
 
   let visible = startVisible
-  /** He was sent away, and Scalpel still has to report it. */
-  let leaving = false
   let diedAt: number | null = null
   let deathTimer: ReturnType<typeof setTimeout> | undefined
   /** Of the last line, for the reply to one of its buttons. */
@@ -120,7 +152,7 @@ function createScalpy(
     onAgain: (trigger) => say(director.another(trigger, Date.now())),
     onPoke: () => react({ when: 'poke', place: tracker.place, visits: 0, values: {} }, Date.now()),
     onLeave() {
-      leaving = true
+      leave()
       visible = false
       updateMouse(Date.now())
       ctx.closeOverlay()
@@ -201,8 +233,6 @@ function createScalpy(
     },
     show(next) {
       visible = next
-      if (next || !leaving) void save(ctx, 'hidden', !next)
-      leaving = false
       updateMouse(Date.now())
     },
     destroy() {

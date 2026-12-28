@@ -9,6 +9,7 @@ export type LogEvent = { text: string } & (
 )
 
 const HEADER = /^\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d \d+ \S+ \[\w+ Client \d+\] (.*)$/
+const LAUNCH = /^\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d \*{5} LOG FILE OPENING \*{5}$/
 const TIME = /^(\d{4})\/(\d\d)\/(\d\d) (\d\d):(\d\d):(\d\d) /
 
 type Read = (match: RegExpExecArray, text: string) => LogEvent
@@ -45,6 +46,9 @@ export function parseLine(line: string): LogEvent | null {
   }
   return null
 }
+
+/** True for the line each start of the game writes. It isn't an event: no trigger may react to it. */
+export const isLaunch = (line: string): boolean => LAUNCH.test(line.trimEnd())
 
 /** The line's own timestamp in ms, for the replay. */
 export function lineTime(line: string): number | null {

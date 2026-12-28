@@ -1,4 +1,4 @@
-import { lineTime, parseLine } from './log.ts'
+import { isLaunch, lineTime, parseLine } from './log.ts'
 
 const msg = (s: string) => parseLine(`2026/12/27 10:00:00 123456 abc [INFO Client 9999] ${s}`)
 
@@ -50,4 +50,14 @@ it("reads the line's own time as local time", () => {
   expect(lineTime('2026/12/27 10:01:02 1 a [INFO Client 9] : Trade accepted.'))
     .toBe(new Date(2026, 11, 27, 10, 1, 2).getTime())
   expect(lineTime('no time here')).toBeNull()
+})
+
+it('knows a launch by its whole line, and gives no event for it', () => {
+  const launch = '2026/12/27 10:00:00 ***** LOG FILE OPENING *****'
+  expect(isLaunch(launch)).toBe(true)
+  expect(isLaunch(`${launch}\r`)).toBe(true)
+  expect(parseLine(launch)).toBeNull()
+  for (const line of [`2026/12/27 10:00:00 1 a [INFO Client 9] #Someone: ${launch}`, `${launch} hi`, ` ${launch}`, launch.slice(20)]) {
+    expect(isLaunch(line)).toBe(false)
+  }
 })

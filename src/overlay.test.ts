@@ -1,5 +1,5 @@
 import type { Mood } from './content.ts'
-import { BLUR, FOCUS, HIDEOUT, MAP, area, fakeContext, logLine, slain } from './fake-context.ts'
+import { BLUR, FOCUS, HIDEOUT, LAUNCH, MAP, area, fakeContext, logLine, slain } from './fake-context.ts'
 import activate from './index.ts'
 
 const SCRIPT = `
@@ -83,6 +83,13 @@ afterEach(() => {
   setMood.mockClear()
 })
 
+const CHAT = logLine('#Someone: hello')
+/** A hide is only stored once the log shows that the game is still running. */
+async function hiddenIsStored(send: Host['send']) {
+  await wait(5000)
+  send(CHAT)
+  await wait()
+}
 const wait = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
 
 /** Renders him, but leaves him loading. */
@@ -390,12 +397,37 @@ describe('starting up', () => {
 
 describe('hidden or not', () => {
   it('remembers the hotkey', async () => {
-    const { report, data } = await setup({ recent: [HIDEOUT] })
+    const { report, data, send } = await setup({ recent: [HIDEOUT] })
     report(false)
-    await wait()
+    await hiddenIsStored(send)
     expect(data.get('hidden')).toBe(true)
     report(true)
     await wait()
+    expect(data.get('hidden')).toBe(false)
+  })
+
+  it('hides him at once, but stores it only once the game has gone on for over 3 s', async () => {
+    const host = await setup({ recent: [HIDEOUT] })
+    host.report(false)
+    expect(host.region()).toBeNull()
+    await wait(3000)
+    host.send(CHAT)
+    await wait(60_000)
+    expect(host.data.get('hidden')).toBe(false)
+    host.send(CHAT)
+    await wait()
+    expect(host.data.get('hidden')).toBe(true)
+  })
+
+  it.each([['the game was closed', false], ['he is shown again', true]])('stores no hide when %s', async (_, shown) => {
+    const { report, data, send } = await setup({ recent: [HIDEOUT] })
+    report(false)
+    await wait(1000)
+    send(CHAT)
+    await wait(60_000)
+    if (shown) report(true)
+    else send(LAUNCH)
+    await hiddenIsStored(send)
     expect(data.get('hidden')).toBe(false)
   })
 
@@ -432,9 +464,22 @@ describe('hidden or not', () => {
     render(host)
     host.report(false)
     await wait()
-    expect(host.data.get('hidden')).toBe(true)
     expect(host.regions.at(-1)).toBeNull()
+    expect(host.data.has('hidden')).toBe(false)
+    await hiddenIsStored(host.send)
+    expect(host.data.get('hidden')).toBe(true)
   })
+
+  it.each([['', [], true], [', unless the game was closed', [LAUNCH], false]])(
+    'stores a hide while still loading%s', async (_, lines, stored) => {
+      const host = fakeContext({ hidden: false })
+      host.mocks.getRecentLogLines.mockReturnValue(new Promise(() => {}))
+      render(host)
+      host.report(false)
+      host.send(...lines)
+      await hiddenIsStored(host.send)
+      expect(host.data.get('hidden')).toBe(stored)
+    })
 
   it("doesn't make Go away stick", async () => {
     const { send, report, region, data, mocks } = await setup({ recent: [HIDEOUT] })
@@ -443,11 +488,11 @@ describe('hidden or not', () => {
     expect(mocks.closeOverlay).toHaveBeenCalledOnce()
     expect(region()).toBeNull()
     report(false)
-    await wait()
+    await hiddenIsStored(send)
     expect(data.get('hidden')).toBe(false)
     report(true)
     report(false)
-    await wait()
+    await hiddenIsStored(send)
     expect(data.get('hidden')).toBe(true)
   })
 
@@ -457,8 +502,70 @@ describe('hidden or not', () => {
     press('Go away')
     report(true)
     report(false)
-    await wait()
+    await hiddenIsStored(send)
     expect(data.get('hidden')).toBe(true)
+  })
+})
+
+describe('with the main window', () => {
+  /** Both copies of the plugin, on one storage and one log. */
+  async function both(stored: Record<string, unknown> = {}) {
+    const overlay = await setup({ recent: [HIDEOUT], stored })
+    vi.resetModules()
+    const main = fakeContext(overlay.data)
+    ;(await import('./index.ts')).default(main.ctx)
+    main.mocks.openOverlay.mockImplementation(() => overlay.report(true))
+    return {
+      ...overlay,
+      openOverlay: main.mocks.openOverlay,
+      async log(...lines: string[]) {
+        main.send(...lines)
+        overlay.send(...lines)
+        await wait()
+      },
+    }
+  }
+
+  it('comes back after the game was closed and started again', async () => {
+    const { log, report, data, region, openOverlay } = await both()
+    await log(FOCUS)
+    report(false)
+    await wait(1000)
+    await log(CHAT)
+    await wait(60_000)
+    await log(LAUNCH, CHAT)
+    expect(data.get('hidden')).toBe(false)
+    expect(region()).toBeNull()
+    await log(FOCUS)
+    expect(openOverlay).toHaveBeenCalledTimes(2)
+    expect(region()).not.toBeNull()
+    await wait(5000)
+    await log(CHAT)
+    expect(data.get('hidden')).toBe(false)
+  })
+
+  it('comes back after Go away when the game is started again', async () => {
+    const { log, report, region, openOverlay } = await both()
+    await log(FOCUS, TRADE)
+    press('Go away')
+    report(false)
+    await wait(5000)
+    await log(CHAT, BLUR, FOCUS)
+    expect(openOverlay).toHaveBeenCalledOnce()
+    await log(LAUNCH, FOCUS)
+    expect(openOverlay).toHaveBeenCalledTimes(2)
+    expect(region()).not.toBeNull()
+  })
+
+  it('stays away after the hotkey, also when the game is started again', async () => {
+    const { log, report, region, openOverlay } = await both()
+    await log(FOCUS)
+    report(false)
+    await wait(5000)
+    await log(CHAT)
+    await log(LAUNCH, FOCUS, HIDEOUT)
+    expect(openOverlay).toHaveBeenCalledOnce()
+    expect(region()).toBeNull()
   })
 })
 
@@ -533,7 +640,9 @@ describe('cleanup', () => {
     host.send(MAP, slain())
     host.report(false)
     await wait(20_000)
-    expect(host.lineHandlers.size).toBe(0)
+    // the opener's stays, his own is gone
+    expect(host.mocks.unsubscribeLog).toHaveBeenCalledOnce()
+    expect(host.lineHandlers.size).toBe(1)
     expect(host.regions).toHaveLength(length)
     expect(host.mocks.set.mock.calls).toHaveLength(saves)
   })
