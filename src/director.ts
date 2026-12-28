@@ -60,10 +60,11 @@ function fillLine(line: Line, values: Values) {
     return filled ?? text
   }
   const text = word(line.text)
+  // on death waits for the death's words
   const buttons = line.buttons.map(({ label, reply, onDeath }): Button => ({
     label: word(label),
     ...(reply !== undefined && { reply: word(reply) }),
-    ...(onDeath !== undefined && { onDeath: word(onDeath) }),
+    ...(onDeath !== undefined && { onDeath }),
   }))
   return missing ? null : { raw: line.text, text, buttons }
 }
@@ -105,7 +106,8 @@ export function createDirector(content: Content, memory: Memory, random: () => n
     const line = pool[Math.floor(random() * pool.length)]
     used[trigger.name] = startingAgain ? [line.raw] : [...said, line.raw]
     const spoken = say(trigger, line.text, line.buttons, now)
-    return trigger.again === undefined ? spoken : { ...spoken, again: trigger.again }
+    const again = trigger.again === undefined ? null : fill(trigger.again, values)
+    return again === null ? spoken : { ...spoken, again }
   }
 
   return {
@@ -128,9 +130,11 @@ export function createDirector(content: Content, memory: Memory, random: () => n
       if (!trigger.always && lastSpokeAt !== null && now - lastSpokeAt < settings.gap * scale()) return null
 
       if (trigger.comebacks && comeback && now - comeback.at < settings.comebackWithin) {
-        const { text } = comeback
-        comeback = undefined
-        return say(trigger, text, [], now)
+        const text = fill(comeback.text, moment.values)
+        if (text !== null) {
+          comeback = undefined
+          return say(trigger, text, [], now)
+        }
       }
       return pick(trigger, moment.values, now, false)
     },

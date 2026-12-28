@@ -69,7 +69,7 @@ it('counts times, even while on cooldown', () => {
 })
 
 it('only counts times for the winner', () => {
-  const d = make('## A\nwhen: death\nwhere: boss\n- a\n## B\nwhen: death\ntimes: 2 in 1m\n- b')
+  const d = make('## A\nwhen: death\nwhere: boss\n- a\n## B\nwhen: death\ntimes: 2 in 1h\n- b')
   expect(d.consider(death({ place: 'boss' }), 0)?.text).toBe('a')
   expect(d.consider(death(), 4 * MIN)).toBeNull()
 })
@@ -151,9 +151,20 @@ it('fills in words, in the buttons too', () => {
     trigger: 'A',
     mood: 'idle',
     text: 'the Maven won.',
-    buttons: [{ label: 'Blame the Maven', reply: 'the Maven did it.', onDeath: 'the Maven again.' }],
+    buttons: [{ label: 'Blame the Maven', reply: 'the Maven did it.', onDeath: '{boss} again.' }],
     again: 'More',
   })
+})
+
+it('fills in the again label, and drops it when it needs an unknown word', () => {
+  const d = make('## A\nwhen: death\nalways: yes\nagain: More about {boss}\n- Ouch.')
+  expect(d.consider(death({ values: { boss: 'the Maven' } }), 0)?.again).toBe('More about the Maven')
+  expect(d.consider(death(), 1)).toEqual({ trigger: 'A', mood: 'idle', text: 'Ouch.', buttons: [] })
+})
+
+it('keeps a line whose on death needs a word it does not know yet', () => {
+  const d = make("## A\nwhen: death\n- Ouch.\n  button: Ok\n  on death: {boss} didn't wait either.")
+  expect(d.consider(death(), 0)?.buttons).toEqual([{ label: 'Ok', onDeath: "{boss} didn't wait either." }])
 })
 
 it('skips lines that need a word it does not know', () => {
@@ -207,6 +218,46 @@ it('keeps only the latest comeback', () => {
   const d = clicked(0)
   d.click({ label: 'B', onDeath: 'second' }, 1)
   expect(d.consider(death(), 2)?.text).toBe('second')
+})
+
+it('fills a comeback with the words of the death', () => {
+  const d = make(COMEBACK)
+  d.click({ label: 'B', onDeath: "{boss} didn't wait either." }, 0)
+  expect(d.consider(death({ values: { boss: 'the Maven' } }), 1)?.text).toBe("the Maven didn't wait either.")
+})
+
+it('keeps a comeback it cannot fill yet, until it expires', () => {
+  const d = make(COMEBACK)
+  d.click({ label: 'B', onDeath: '{boss} waited.' }, 0)
+  expect(d.consider(death(), 1)?.text).toBe('normal')
+  expect(d.consider(death({ values: { boss: 'the Maven' } }), 2 * MIN)?.text).toBe('the Maven waited.')
+
+  d.click({ label: 'B', onDeath: '{boss} waited.' }, 3 * MIN)
+  expect(d.consider(death(), 5 * MIN)?.text).toBe('normal')
+  expect(d.consider(death({ values: { boss: 'the Maven' } }), 14 * MIN)?.text).toBe('normal')
+})
+
+it('keeps a comeback while the cooldown blocks its trigger', () => {
+  const d = make(COMEBACK)
+  d.consider(death(), 0)
+  d.click({ label: 'B', onDeath: 'later' }, 1)
+  expect(d.consider(death(), 2)).toBeNull()
+  expect(d.consider(death(), MIN)?.text).toBe('later')
+})
+
+it('keeps a comeback while the gap blocks its trigger', () => {
+  const d = make('## A\nwhen: level up\n- a\n## D\nwhen: death\ncomebacks: yes\n- normal')
+  d.consider(level(), 0)
+  d.click({ label: 'B', onDeath: 'later' }, 1)
+  expect(d.consider(death(), 2)).toBeNull()
+  expect(d.consider(death(), 3 * MIN)?.text).toBe('later')
+})
+
+it('leaves a comeback alone on a trigger without comebacks', () => {
+  const d = make('## B\nwhen: death\nwhere: boss\nalways: yes\n- boss line\n## D\nwhen: death\ncomebacks: yes\nalways: yes\n- normal')
+  d.click({ label: 'B', onDeath: 'later' }, 0)
+  expect(d.consider(death({ place: 'boss' }), 1)?.text).toBe('boss line')
+  expect(d.consider(death(), 2)?.text).toBe('later')
 })
 
 it('replies to a click', () => {
