@@ -41,9 +41,7 @@ interface Balloon {
   choices: Choice[]
   /** A question and the settings are no use without their buttons, so they don't stay up in a map. */
   needsButtons: boolean
-  hovered: boolean
-  remaining: number
-  startedAt: number
+  closesAt: number
 }
 
 const TOWN_BALLOON = 20_000
@@ -179,6 +177,7 @@ export function createStage(root: HTMLElement, o: StageOptions): Stage {
   let destroyed = false
   let himRect: Rect = { x: 0, y: 0, ...size }
   let balloonRect: Rect | null = null
+  let sentRegion: Rect | null = null
 
   function setMood(next: Mood): void {
     mood = next
@@ -194,12 +193,21 @@ export function createStage(root: HTMLElement, o: StageOptions): Stage {
     return balloonRect ? around(himRect, balloonRect) : himRect
   }
 
+  function sendRegion(rect = region()): void {
+    // Scalpel applies a null at once, but a new rectangle only on the next mouse move. After a death the old one
+    // must not go on taking clicks until then.
+    const changed = sentRegion && rect && JSON.stringify(rect) !== JSON.stringify(sentRegion)
+    if (mode === 'balloon' && changed) o.setRegion(null)
+    sentRegion = rect
+    o.setRegion(rect)
+  }
+
   function applyMouse(): void {
     him.style.pointerEvents = mode === 'all' ? 'auto' : 'none'
     // so the keyboard can't reach him either
     him.disabled = mode !== 'all'
     if (balloon) balloon.element.style.pointerEvents = mode === 'none' ? 'none' : 'auto'
-    o.setRegion(region())
+    sendRegion()
   }
 
   // ---------- Layout ----------
@@ -217,7 +225,7 @@ export function createStage(root: HTMLElement, o: StageOptions): Stage {
     him.style.left = `${himRect.x}px`
     him.style.top = `${himRect.y}px`
     balloonRect = balloon ? placeBalloon(balloon.element, width, height) : null
-    o.setRegion(region())
+    sendRegion()
   }
 
   function placeBalloon(element: HTMLElement, width: number, height: number): Rect {
@@ -266,21 +274,15 @@ export function createStage(root: HTMLElement, o: StageOptions): Stage {
 
   const lifetime = () => ({ none: settings.balloon, balloon: settings.deathButtons, all: TOWN_BALLOON })[mode]
 
-  function pauseTimer(b: Balloon): void {
+  function closeIn(b: Balloon, ms: number): void {
     clearTimeout(timer)
-    b.remaining -= Date.now() - b.startedAt
-    b.startedAt = Date.now()
-  }
-
-  function runTimer(b: Balloon): void {
-    clearTimeout(timer)
-    b.startedAt = Date.now()
-    if (mode === 'all' && b.hovered) return
-    timer = setTimeout(close, b.remaining)
+    b.closesAt = Date.now() + ms
+    timer = setTimeout(close, ms)
   }
 
   function open(what: { text: string; mood: Mood; choices: Choice[]; needsButtons: boolean }): void {
     if (destroyed) return
+    if (balloon && mode === 'balloon') sendRegion(null)
     balloon?.element.remove()
     const element = create('div', 'scalpy-balloon'), words = create('p', 'scalpy-text')
     const options = create('div', 'scalpy-options')
@@ -291,24 +293,19 @@ export function createStage(root: HTMLElement, o: StageOptions): Stage {
       createTail('scalpy-tail-down', '0 0 17 27', 'M0 0 L9.5 27 L17 0', 'M1 -.5H16'),
     )
     const opened: Balloon = {
-      element, options, choices: what.choices, needsButtons: what.needsButtons,
-      hovered: false, remaining: lifetime(), startedAt: 0,
+      element, options, choices: what.choices, needsButtons: what.needsButtons, closesAt: 0,
     }
-    element.addEventListener('pointerenter', () => {
-      if (balloon !== opened || opened.hovered) return
-      opened.hovered = true
-      if (mode === 'all') pauseTimer(opened)
-    })
-    element.addEventListener('pointerleave', () => {
-      if (balloon !== opened || !opened.hovered) return
-      opened.hovered = false
-      if (mode === 'all') runTimer(opened)
-    })
+    // Restarts the clock and doesn't stop it: the overlay can miss the mouse leaving.
+    const stayOpen = () => {
+      if (mode === 'all' && balloon === opened) closeIn(opened, lifetime())
+    }
+    element.addEventListener('pointerenter', stayOpen)
+    element.addEventListener('pointermove', stayOpen)
     balloon = opened
     showChoices(opened)
     wrapper.append(element)
     setMood(what.mood)
-    runTimer(opened)
+    closeIn(opened, lifetime())
     watchSizes()
     layout()
     applyMouse()
@@ -361,12 +358,13 @@ export function createStage(root: HTMLElement, o: StageOptions): Stage {
     if (event.button !== 0 || mode !== 'all') return
     press = { x: event.clientX, y: event.clientY, from: himRect, moved: false }
     // From the press, not from the first 5 px: a fast drag can leave his rectangle in one step.
-    o.setRegion(region())
+    sendRegion()
   }
 
   function onMove(event: PointerEvent): void {
     if (!press) return
-    if (event.buttons === 0) return endPress()
+    // With another button held, the left one coming up is a move and not a pointerup.
+    if (!(event.buttons & 1)) return endPress()
     const x = event.clientX - press.x, y = event.clientY - press.y
     if (!press.moved && Math.hypot(x, y) < DRAG_DISTANCE) return
     press.moved = true
@@ -379,8 +377,8 @@ export function createStage(root: HTMLElement, o: StageOptions): Stage {
   }
 
   function onUp(event: PointerEvent): void {
-    if (!press || event.button !== 0) return
-    const poked = !press.moved
+    if (!press) return
+    const poked = event.button === 0 && !press.moved
     endPress()
     if (poked) o.onPoke()
   }
@@ -389,7 +387,7 @@ export function createStage(root: HTMLElement, o: StageOptions): Stage {
     if (!press) return
     const { moved } = press
     press = null
-    o.setRegion(region())
+    sendRegion()
     if (moved && position) o.onMove({ ...position })
   }
 
@@ -469,9 +467,7 @@ export function createStage(root: HTMLElement, o: StageOptions): Stage {
           close()
         } else {
           if (next === 'none' || from === 'none') showChoices(balloon)
-          if (from !== 'all' || !balloon.hovered) pauseTimer(balloon)
-          balloon.remaining = next === 'none' ? Math.min(balloon.remaining, lifetime()) : lifetime()
-          runTimer(balloon)
+          closeIn(balloon, next === 'none' ? Math.min(balloon.closesAt - Date.now(), lifetime()) : lifetime())
           layout()
         }
       }

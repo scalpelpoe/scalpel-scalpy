@@ -203,6 +203,60 @@ describe('what takes the mouse', () => {
     expect(mouseTargets(root)).toEqual(to === 'all' ? ['scalpy-balloon', 'scalpy-him'] : ['scalpy-balloon'])
   })
 
+  // The host applies a null at once, but a new rectangle only on the next mouse move.
+  describe('after a death, lets go of the old rectangle before taking a new one', () => {
+    /** What was sent since, without repeats. */
+    const sent = (regions: (Rect | null)[], since: number) =>
+      regions.slice(since).filter((rect, i, all) => i === 0 || JSON.stringify(rect) !== JSON.stringify(all[i - 1]))
+
+    it.each<[string, (stage: Stage) => void]>([
+      ['line', (stage) => stage.say(line({ text: 'More.' }))],
+      ['reply', (stage) => stage.reply('More.', 'smug')],
+      ['question', (stage) => stage.ask('Someone', () => {})],
+    ])('for a new %s', (_, speak) => {
+      const { stage, regions } = setup('balloon')
+      stage.say(line())
+      balloonHeight = 60
+      const since = regions.length
+      speak(stage)
+      expect(sent(regions, since)).toEqual([null, balloonBox()])
+    })
+
+    it('for a new line of the same size', () => {
+      const { stage, regions } = setup('balloon')
+      stage.say(line())
+      const since = regions.length
+      stage.say(line({ text: 'More.' }))
+      expect(sent(regions, since)).toEqual([null, balloonBox()])
+    })
+
+    it('when the balloon changes size', () => {
+      const { stage, regions } = setup('balloon')
+      stage.say(line())
+      balloonHeight = 60
+      const since = regions.length
+      observers.forEach((observer) => observer.notify())
+      expect(sent(regions, since)).toEqual([null, balloonBox()])
+    })
+
+    it('on coming from town', () => {
+      const { stage, regions } = setup('all')
+      stage.say(line())
+      const since = regions.length
+      stage.setClickable('balloon')
+      expect(sent(regions, since)).toEqual([null, balloonBox()])
+    })
+
+    it('but keeps one that did not change', () => {
+      const { stage, regions } = setup('balloon')
+      stage.say(line())
+      const since = regions.length
+      stage.setClickable('balloon')
+      observers.forEach((observer) => observer.notify())
+      expect(sent(regions, since)).toEqual([balloonBox()])
+    })
+  })
+
   it('stays out of the way in a map whatever happens', () => {
     const { root, region, stage, him, calls } = setup('none')
     const expectNothing = () => {
@@ -429,33 +483,32 @@ describe('how long a balloon stays', () => {
     expect(answer).not.toHaveBeenCalled()
   })
 
-  it('waits in town while the mouse is over it', () => {
+  it.each(['pointerenter', 'pointermove'])('starts the town clock again on %s, and needs no pointerleave to close', (type) => {
     const { stage } = setup('all')
     stage.say(line())
     vi.advanceTimersByTime(15_000)
-    mouse(balloon()!, 'pointerenter', 0, 0)
-    vi.advanceTimersByTime(60_000)
-    expect(balloon()).not.toBeNull()
-    mouse(balloon()!, 'pointerleave', 0, 0)
-    expectClosesAfter(5000)
+    mouse(balloon()!, type, 0, 0, { buttons: 0 })
+    expectClosesAfter(TOWN)
+  })
+
+  it('leaves a line up for the map time at most after the mouse was on it', () => {
+    const { stage } = setup('all')
+    stage.say(line())
+    vi.advanceTimersByTime(TOWN - 2000)
+    mouse(balloon()!, 'pointermove', 0, 0, { buttons: 0 })
+    stage.setClickable('none')
+    expectClosesAfter(settings.balloon)
   })
 
   it.each<[Clickable, number]>([
     ['none', settings.balloon], ['balloon', settings.deathButtons],
-  ])('does not wait for the mouse in %s', (mode, ms) => {
-    const { stage } = setup('all')
+  ])('is not kept up by the mouse in %s', (mode, ms) => {
+    const { stage } = setup(mode)
     stage.say(line())
-    mouse(balloon()!, 'pointerenter', 0, 0)
-    stage.setClickable(mode)
-    expectClosesAfter(ms)
-  })
-
-  it('forgets the mouse was over the balloon before', () => {
-    const { stage } = setup('all')
-    stage.say(line())
-    mouse(balloon()!, 'pointerenter', 0, 0)
-    stage.say(line())
-    expectClosesAfter(TOWN)
+    vi.advanceTimersByTime(ms - 1000)
+    mouse(balloon()!, 'pointerenter', 0, 0, { buttons: 0 })
+    mouse(balloon()!, 'pointermove', 0, 0, { buttons: 0 })
+    expectClosesAfter(1000)
   })
 })
 
@@ -566,6 +619,8 @@ describe('clicking and dragging him', () => {
 
   it.each<[string, () => void]>([
     ['the release was missed', () => mouse(window, 'pointermove', 800, 300, { buttons: 0 })],
+    ['the left button comes up while another is held', () => mouse(window, 'pointermove', 1300, 600, { buttons: 2 })],
+    ['only the other button is seen coming up', () => mouse(window, 'pointerup', 1300, 600, { button: 2, buttons: 0 })],
     ['the press is cancelled', () => mouse(window, 'pointercancel', 800, 300)],
     ['the window loses focus', () => window.dispatchEvent(new Event('blur'))],
   ])('lets go of the whole stage when %s', (_, happen) => {
@@ -576,6 +631,21 @@ describe('clicking and dragging him', () => {
     expect(region()).toEqual(himBox(him))
     expect(calls.onMove).toHaveBeenCalledOnce()
     expect(calls.onPoke).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, () => void]>([
+    ['comes up while another is held', () => mouse(window, 'pointermove', 1400, 600, { buttons: 2 })],
+    ['is only noticed when another comes up', () => mouse(window, 'pointerup', 1400, 600, { button: 2, buttons: 0 })],
+  ])('lets go without a poke when the left button %s', (_, happen) => {
+    const { him, calls, region } = setup('all')
+    mouse(him, 'pointerdown', 1400, 600)
+    mouse(window, 'pointermove', 1400, 600, { button: 2, buttons: 3 })
+    expect(region()).toEqual(everything())
+    happen()
+    expect(region()).toEqual(himBox(him))
+    mouse(window, 'pointerup', 1400, 600, { button: 2, buttons: 0 })
+    expect(calls.onPoke).not.toHaveBeenCalled()
+    expect(calls.onMove).not.toHaveBeenCalled()
   })
 
   it('ignores the other mouse buttons for poking and dragging', () => {
