@@ -4,7 +4,7 @@ A talking scalpel for [Scalpel](https://github.com/scalpelpoe/scalpel). He stand
 
 ## Install
 
-He isn't released yet, so you build him yourself. You need Node 22.18 or newer and Scalpel 1.0.3-rc3 or newer.
+He isn't released yet, so you build him yourself. You need Node 22.18 or newer and Scalpel 1.0.5-rc1 or newer.
 
 1. In this folder, run `npm install`, then `npm run build`. That makes the `dist` folder.
 2. In Scalpel, open **Settings > Developer** and turn on **Developer mode**. If you don't see the Developer tab in the overlay, use the Scalpel app window.

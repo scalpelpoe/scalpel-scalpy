@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
-  test: { environment: 'jsdom', globals: true, passWithNoTests: true },
+  test: { environment: 'jsdom', globals: true },
 })
