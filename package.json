@@ -7,6 +7,7 @@
     "check": "node scripts/check.ts",
     "replay": "node scripts/replay.ts",
     "build": "npm run check && vite build && node -e \"require('node:fs').copyFileSync('manifest.json','dist/manifest.json')\"",
+    "preview": "vite --open /preview/",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
