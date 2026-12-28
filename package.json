@@ -1,0 +1,19 @@
+{
+  "name": "scalpel-scalpy",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build && node -e \"require('node:fs').copyFileSync('manifest.json','dist/manifest.json')\"",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@scalpelpoe/plugin-sdk": "^0.12.0",
+    "@types/node": "^25.9.1",
+    "jsdom": "^29.1.1",
+    "typescript": "^6.0.3",
+    "vite": "^8.0.16",
+    "vitest": "^4.1.8"
+  }
+}

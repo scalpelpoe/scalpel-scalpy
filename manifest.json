@@ -1,0 +1,13 @@
+{
+  "manifestVersion": 1,
+  "id": "scalpy",
+  "version": "0.1.0",
+  "name": "Scalpy",
+  "description": "He's a talking scalpel who gives bad tips and mocks you when you die.",
+  "author": "scalpelpoe",
+  "scalpelMinVersion": ">=1.0.3-rc3",
+  "poeVersions": [
+    1,
+    2
+  ]
+}
