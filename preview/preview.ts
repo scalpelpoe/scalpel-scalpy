@@ -42,8 +42,16 @@ const EVENTS: Record<When, string> = {
   'item checked': 'When you check an item in Scalpel',
   'filter changed': 'When your filter changes',
   'somebody else died': 'When somebody else dies',
+  'tier changed': 'When you move an item to another tier',
+  'no item found': 'When you press a Scalpel hotkey with no item under your cursor',
+  'trade rate limit': 'When the trade site tells Scalpel to wait',
+  'live search hit': 'When a live search finds something',
+  randomly: 'At a random moment',
+  'time in map': 'When you\'ve stayed alive in a map',
+  'time in hideout': 'When you\'ve been in your hideout',
+  'scalpel updated': 'When you\'re in the game for the first time since a Scalpel update',
 }
-const PLACES = { town: 'a town', map: 'a map', boss: 'a boss arena' }
+const PLACES = { town: 'a town', hideout: 'a hideout', map: 'a map', boss: 'a boss arena' }
 
 const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`
 
@@ -64,11 +72,13 @@ const nthTime = (counts: Count[]) =>
 
 function whenItFires(t: Trigger): string {
   if (!t.when && !t.log) return 'Nothing sets this off yet.'
-  const entering = t.when === 'enter area'
+  const entering = t.when === 'enter area', staying = t.when === 'time in map'
   const said = t.log && `the game says "${t.log}"`
   return [
-    !t.when ? `When ${said}` : entering && t.where ? `When you enter ${PLACES[t.where]}` : EVENTS[t.when],
-    t.where && !entering && `in ${PLACES[t.where]}`,
+    !t.when ? `When ${said}` : entering && t.where ? `When you enter ${PLACES[t.where]}`
+      : staying && t.where ? `When you've stayed alive in ${PLACES[t.where]}` : EVENTS[t.when],
+    t.after !== undefined && `for ${duration(t.after)}`,
+    t.where && !entering && !staying && `in ${PLACES[t.where]}`,
     t.firstVisit && (entering ? 'for the first time' : 'on your first visit'),
     t.deathsInMap && `${nthTime(t.deathsInMap)} in one map`,
     t.deathsInARow && `${nthTime(t.deathsInARow)} in a row`,
@@ -79,9 +89,12 @@ function whenItFires(t: Trigger): string {
     t.rarity && `and it's ${t.rarity}`,
     t.identified !== undefined && `and it's ${t.identified ? 'identified' : 'unidentified'}`,
     t.price && `and it's worth ${t.price.over ? 'over' : 'under'} ${t.price.div} div`,
+    t.moved && `and it goes ${t.moved}`,
+    t.every && `after ${duration(t.every.min)} to ${duration(t.every.max)} there`,
     t.idle !== undefined && `for ${duration(t.idle)}`,
     t.times && `${plural(t.times.n, 'time')} in ${duration(t.times.within)}`,
     t.when && said && `and ${said}`,
+    t.chance !== undefined && `(a ${Math.round(t.chance * 1000) / 10}% chance)`,
   ].filter(Boolean).join(' ') + '.'
 }
 

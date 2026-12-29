@@ -95,6 +95,11 @@ it.each<[string, Partial<Moment>, boolean]>([
   ['where: map', { place: 'boss' }, true],
   ['where: map', { place: 'town' }, false],
   ['where: boss', { place: 'map' }, false],
+  ['where: town', { place: 'town' }, true],
+  ['where: town', { place: 'hideout' }, false],
+  ['where: hideout', { place: 'hideout' }, true],
+  ['where: hideout', { place: 'town' }, false],
+  ['where: map', { place: 'hideout' }, false],
   ['first visit: yes', { visits: 1 }, true],
   ['first visit: yes', { visits: 2 }, false],
   ['deaths in map: 3', {}, false],
@@ -120,6 +125,9 @@ it.each<[string, Partial<Moment>, boolean]>([
   ['rarity: normal', checked({ rarity: 'normal' }), true],
   ['rarity: normal', checked({ rarity: 'rare' }), false],
   ['rarity: normal', checked({}), false],
+  ['moved: down', { when: 'tier changed', moved: 'down' }, true],
+  ['moved: down', { when: 'tier changed', moved: 'up' }, false],
+  ['moved: down', { when: 'tier changed' }, false],
   ['identified: no', checked({ identified: false }), true],
   ['identified: no', checked({ identified: true }), false],
   ['identified: yes', checked({ identified: true }), true],
@@ -172,6 +180,117 @@ it('makes one idle face in each quiet stretch, also with no cooldown', () => {
 it('still gives a tip after an idle face', () => {
   const d = make('## Tip\nwhen: idle in town\nidle: 8m\ncooldown: 30m\n- Tip.\n## Face\nwhen: idle in town\nidle: 2m\nmood: bored')
   expect(quiet(d, 0, 8)).toEqual([[2, 'bored'], [8, 'Tip.']])
+})
+
+describe('time in a map', () => {
+  const stayed = (from: number, to: number, more: Partial<Moment> = {}) =>
+    moment({ when: 'time in map', stayed: { from: from * 1000, to: to * 1000 }, ...more })
+
+  it('speaks once, when the time is up', () => {
+    const d = make('## A\nwhen: time in map\nafter: 69s\nalways: yes\n- nice')
+    const said = Array.from({ length: 300 }, (_, i) => d.consider(stayed(i, i + 1), i * 1000)?.text && i + 1).filter(Boolean)
+    expect(said).toEqual([69])
+  })
+
+  it('keeps maps and hideouts apart', () => {
+    const d = make('## A\nwhen: time in map\nafter: 69s\n- map\n## B\nwhen: time in hideout\nafter: 69s\n- hideout')
+    expect(d.consider(stayed(68, 69, { when: 'time in hideout', place: 'hideout' }), 0)?.text).toBe('hideout')
+  })
+
+  it.each(['map', 'hideout'])('does nothing without a time, in a %s', (place) => {
+    const { triggers, settings } = parseContent(`# Triggers\n## A\nwhen: time in ${place}\nalways: yes\n- x`)
+    const d = createDirector({ triggers, settings } as ReturnType<typeof parseContent>, { used: {}, talk: 'normal' })
+    expect(d.consider(stayed(68, 69, { when: `time in ${place}` as Moment['when'] }), 0)).toBeNull()
+  })
+})
+
+describe('a chance', () => {
+  it.each([[0.2499, 'rare'], [0.25, 'common']])('with a roll of %s he says the %s one', (roll, text) => {
+    const d = make('## A\nwhen: death\nchance: 25%\n- rare\n## B\nwhen: death\n- common', undefined, () => roll)
+    // Only the roll matters here: each trigger has one line.
+    expect(d.consider(death(), 0)?.text).toBe(text)
+  })
+
+  it('rolls again each time', () => {
+    const rolls = [0.9, 0.9, 0.1, 0]
+    const d = make('## A\nwhen: death\nchance: 25%\nalways: yes\n- a', undefined, () => rolls.shift()!)
+    expect([0, 1, 2].map((i) => d.consider(death(), i * MIN)?.text)).toEqual([undefined, undefined, 'a'])
+  })
+
+  it("doesn't roll for a moment that doesn't fit", () => {
+    const random = vi.fn(() => 0)
+    make('## A\nwhen: death\nchance: 25%\n- a', undefined, random).consider(level(), 0)
+    expect(random).not.toHaveBeenCalled()
+  })
+})
+
+describe('at random', () => {
+  type Director = ReturnType<typeof make>
+  /** He's in one place from one minute to another. Returns the minutes in which he did something. */
+  function stay(d: Director, place: Moment['place'], from: number, to: number) {
+    const done: [number, string][] = []
+    for (let now = from * MIN; now < to * MIN; now += 1000) {
+      const say = d.consider(moment({ when: 'randomly', place }), now)
+      if (say) done.push([now / MIN, say.text ?? say.mood])
+    }
+    return done
+  }
+  const PLACES = ['town', 'hideout', 'map'].map((where) => `## ${where}\nwhen: randomly\nevery: 10m to 20m\nwhere: ${where}\n- ${where}`).join('\n')
+
+  it.each([[0, 10], [0.5, 15], [0.999_999, 20]])('waits a time in between: %s gives %s minutes', (random, minutes) => {
+    const d = make('## A\nwhen: randomly\nevery: 10m to 20m\n- a', undefined, () => random)
+    const [first, second] = stay(d, 'map', 0, 45).map(([minute]) => minute)
+    expect(first).toBeCloseTo(minutes, 1)
+    expect(second - first).toBeCloseTo(minutes, 1)
+  })
+
+  it('picks a new time after each line', () => {
+    const randoms = [0, 0, 0.999_999, 0]
+    const d = make('## A\nwhen: randomly\nevery: 10m to 20m\n- a', undefined, () => randoms.shift() ?? 0)
+    const [first, second] = stay(d, 'map', 0, 45).map(([minute]) => minute)
+    expect(first).toBeCloseTo(10, 1)
+    expect(second - first).toBeCloseTo(20, 1)
+  })
+
+  it('has other lines for each place, and counts only the time there', () => {
+    const d = make(PLACES, undefined, () => 0)
+    expect(stay(d, 'town', 0, 6)).toEqual([])
+    expect(stay(d, 'hideout', 6, 14)).toEqual([])
+    expect(stay(d, 'town', 14, 19).map(([, text]) => text)).toEqual(['town'])
+    expect(stay(d, 'hideout', 19, 28).map(([, text]) => text)).toEqual(['hideout'])
+    expect(stay(d, 'boss', 28, 39).map(([, text]) => text)).toEqual(['map'])
+  })
+
+  it("doesn't count the time when nobody was listening", () => {
+    const d = make('## A\nwhen: randomly\nevery: 10m to 10m\n- a')
+    expect(stay(d, 'map', 0, 5)).toEqual([])
+    expect(stay(d, 'map', 65, 69)).toEqual([])
+    expect(stay(d, 'map', 69, 71)).toHaveLength(1)
+  })
+
+  it('waits for the gap to end, and then says it', () => {
+    const d = make('## L\nwhen: level up\nalways: yes\n- l\n## A\nwhen: randomly\nevery: 10m to 10m\n- a')
+    expect(stay(d, 'map', 0, 9)).toEqual([])
+    d.consider(level(), 9 * MIN)
+    expect(stay(d, 'map', 9, 20)).toEqual([[12, 'a']])
+  })
+
+  it("lets the next one speak while the first can't yet", () => {
+    const d = make('## A\nwhen: randomly\nevery: 1m to 1m\ncooldown: 2h\nalways: yes\n- a\n## B\nwhen: randomly\nevery: 5m to 5m\nalways: yes\n- b')
+    expect(stay(d, 'map', 0, 12).map(([, text]) => text)).toEqual(['a', 'b', 'b'])
+  })
+
+  it('talks twice as often on "never stop", and not at all on "only when I die"', () => {
+    const d = make('## A\nwhen: randomly\nevery: 10m to 10m\n- a')
+    d.setTalk('chatty')
+    expect(stay(d, 'map', 0, 6)).toEqual([[5, 'a']])
+    d.setTalk('deaths')
+    expect(stay(d, 'map', 6, 60)).toEqual([])
+  })
+
+  it('makes a face without lines', () => {
+    expect(stay(make('## A\nwhen: randomly\nevery: 1m to 1m\nmood: bored'), 'map', 0, 3)).toEqual([[1, 'bored'], [2, 'bored']])
+  })
 })
 
 it('says every line before repeating, and never the last one twice', () => {

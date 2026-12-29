@@ -5,12 +5,14 @@ export interface Moment {
   when?: When
   /** The game message, for "log:" triggers. */
   text?: string
-  place: 'town' | 'map' | 'boss'
+  place: 'town' | 'hideout' | 'map' | 'boss'
   visits: number
   deathsInMap?: number
   deathsInARow?: number
   sinceLevelUp?: number
   sinceEntering?: number
+  /** For "time in map" and "time in hideout": how long the player had been there, alive, at the last look, and now. */
+  stayed?: { from: number; to: number }
   away?: number
   idle?: number
   item?: {
@@ -21,17 +23,26 @@ export interface Moment {
     /** In Divine Orbs. */
     price?: number
   }
+  /** Which way an item went between tiers, if that's clear. */
+  moved?: 'up' | 'down'
   values: Partial<Record<'boss' | 'level' | 'reason' | 'passive' | 'map deaths' | 'streak' | 'price', string>>
 }
+/** Where nothing can hurt you. */
+export const isSafe = (place: Moment['place']): boolean => place === 'town' || place === 'hideout'
+
 export type Fact = { type: 'moment'; moment: Moment } | { type: 'ask'; name: string }
 export interface Tracker {
   handle(event: LogEvent, now: number): Fact | null
   /** Something the log doesn't show, as it is now. */
-  notice(when: When, now: number, more?: Pick<Moment, 'item' | 'values'>): Moment
+  notice(when: When, now: number, more?: Partial<Pick<Moment, 'item' | 'moved' | 'values'>>): Moment
   /** Once per start, of the game or of him: the first time he's in an area with the game in front. */
   arrive(now: number): Moment | null
   /** The idle moment, or null when away, unfocused, not in town, or he has spoken since the last event. */
   tick(now: number, lastSpokeAt: number | null): Moment | null
+  /** A moment to say something at random. Null when away, unfocused, or he has spoken since the last event. */
+  random(now: number, lastSpokeAt: number | null): Moment | null
+  /** How long the player has been in this map or hideout, alive. Ask often: time he wasn't looking doesn't come back. */
+  stay(now: number): Moment | null
   /** On yes, counts the held deaths and returns the latest. Null on no, or with none held. */
   answer(name: string, isMe: boolean): Moment | null
   readonly place: Moment['place']
@@ -41,8 +52,11 @@ export interface Tracker {
   forgetNames(): void
 }
 
+const HIDEOUT = /^Hideout/i
 const HUB = /^(HeistHub|KalguuranSettlersLeague|DeepwaterHub|SanctumFoyer|Sanctum_\d_Foyer|Abyss_Hub|IncursionHub|Labyrinth_Airlock)/
 const IDLE_LIMIT = 2 * 3_600_000
+/** After a longer gap, a time that ended in between is over. */
+const LOOK_LIMIT = 30_000
 
 export function createTracker(o: {
   bosses: Map<string, string>
@@ -65,13 +79,17 @@ export function createTracker(o: {
   let map = ''
   let boss: string | undefined
   let enteredAt: number | undefined
+  let aliveSince: number | undefined
+  let lookedAt: number | undefined
   let levelledAt: number | undefined
+  let levelled = ''
   let awayAt: number | undefined
   let focused = true
   let lastEventAt = 0
   let arrived = false
   let inGame = false
 
+  const isOther = (name: string) => !mine.has(name) && (party.has(name) || notMine.has(name))
   const isMine = (name: string) => mine.has(name) || (!party.has(name) && !!o.assumeMine?.(name))
 
   function moment(now: number, more: Partial<Moment>): Moment {
@@ -88,9 +106,10 @@ export function createTracker(o: {
   const fact = (now: number, more: Partial<Moment>): Fact => ({ type: 'moment', moment: moment(now, more) })
 
   /** Captures the death as it is now, to be counted now or once the player says it was theirs. */
-  function death(at: number, when: When, text: string): () => Moment {
+  function death(at: number, when: When, text: string, name: string): () => Moment {
     const where = map
     const seen = moment(at, { when, text })
+    if (levelled !== name) seen.sinceLevelUp = undefined
     return () => {
       let i = deaths.length
       while (i > 0 && deaths[i - 1].at > at) i--
@@ -98,7 +117,7 @@ export function createTracker(o: {
 
       let inARow = 1
       for (let j = i; j > 0 && deaths[j].at - deaths[j - 1].at < o.streakWindow; j--) inARow++
-      const inMap = seen.place === 'town'
+      const inMap = isSafe(seen.place)
         ? undefined
         : deaths.slice(0, i + 1).filter((d) => d.map === where).length
 
@@ -115,6 +134,10 @@ export function createTracker(o: {
     }
   }
 
+  /** In the game, with somebody there. Once he has spoken into a quiet log, nobody is there to hear more. */
+  const listening = (lastSpokeAt: number | null) =>
+    focused && awayAt === undefined && enteredAt !== undefined && (lastSpokeAt === null || lastSpokeAt <= lastEventAt)
+
   function handle(event: LogEvent, now: number): Fact | null {
     const { text } = event
     lastEventAt = now
@@ -123,8 +146,9 @@ export function createTracker(o: {
         map = `${event.id} ${event.seed}`
         visits.set(map, (visits.get(map) ?? 0) + 1)
         boss = o.bosses.get(event.id.toLowerCase())
-        place = event.seed === '1' || HUB.test(event.id) ? 'town' : boss ? 'boss' : 'map'
-        enteredAt = now
+        const safe = event.seed === '1' || HUB.test(event.id)
+        place = safe ? (HIDEOUT.test(event.id) ? 'hideout' : 'town') : boss ? 'boss' : 'map'
+        enteredAt = aliveSince = now
         awayAt = undefined
         inGame = true
         return fact(now, { when: 'enter area', text })
@@ -132,16 +156,20 @@ export function createTracker(o: {
       case 'slain':
       case 'suicide': {
         const { name } = event
-        const count = death(now, event.kind === 'slain' ? 'death' : 'suicide', text)
+        // Also when he still has to ask: "without dying" must not be wrong.
+        if (!isOther(name)) aliveSince = now
+        const count = death(now, event.kind === 'slain' ? 'death' : 'suicide', text, name)
         if (isMine(name)) return { type: 'moment', moment: count() }
         // Without the text, which has the name in it.
-        if (party.has(name) || notMine.has(name)) return fact(now, { when: 'somebody else died' })
+        if (isOther(name)) return fact(now, { when: 'somebody else died' })
         held.set(name, [...(held.get(name) ?? []), count])
         return { type: 'ask', name }
       }
       case 'level':
-        if (!isMine(event.name)) return null
+        // Not worth a question. A stranger who levels up nearby is rare, and a wrong guess only costs a line.
+        if (isOther(event.name)) return null
         levelledAt = now
+        levelled = event.name
         return fact(now, { when: 'level up', text, values: { level: String(event.level) } })
       case 'joined':
         if (!mine.has(event.name)) {
@@ -173,7 +201,7 @@ export function createTracker(o: {
         // The login screen: nowhere yet, so he isn't idle there and takes no clicks.
         place = 'map'
         map = ''
-        boss = enteredAt = awayAt = undefined
+        boss = enteredAt = aliveSince = awayAt = undefined
         return null
       case 'focus':
       case 'blur':
@@ -186,8 +214,9 @@ export function createTracker(o: {
 
   return {
     handle,
-    notice(when, now, more = { values: {} }) {
-      lastEventAt = now
+    notice(when, now, more) {
+      // A live search finds things while nobody is at the keyboard.
+      if (when !== 'live search hit') lastEventAt = now
       return moment(now, { when, ...more })
     },
     arrive(now) {
@@ -196,11 +225,18 @@ export function createTracker(o: {
       return moment(now, { when: 'game started' })
     },
     tick(now, lastSpokeAt) {
-      if (place !== 'town' || !focused || awayAt !== undefined || enteredAt === undefined) return null
-      // Once he has spoken into a quiet log, nobody is there to hear more.
-      if (lastSpokeAt !== null && lastSpokeAt > lastEventAt) return null
+      if (!isSafe(place) || enteredAt === undefined || !listening(lastSpokeAt)) return null
       const idle = now - Math.max(enteredAt, lastSpokeAt ?? enteredAt)
       return idle > IDLE_LIMIT ? null : moment(now, { when: 'idle in town', idle })
+    },
+    random: (now, lastSpokeAt) => (listening(lastSpokeAt) ? moment(now, { when: 'randomly' }) : null),
+    stay(now) {
+      const last = lookedAt
+      lookedAt = now
+      if (last === undefined || now - last > LOOK_LIMIT) return null
+      if (!focused || awayAt !== undefined || aliveSince === undefined || place === 'town') return null
+      const when = place === 'hideout' ? 'time in hideout' : 'time in map'
+      return moment(now, { when, stayed: { from: last - aliveSince, to: now - aliveSince } })
     },
     answer(name, isMe) {
       const waiting = held.get(name)

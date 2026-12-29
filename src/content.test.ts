@@ -31,7 +31,7 @@ it('reads times, counts and buttons', () => {
 it('reads every other key', () => {
   const t = trigger(
     'when: back from afk\nlog: Locked: chest\nwhere: map\nfirst visit: yes\ndeaths in map: 3, 6\n' +
-      'after level up: 2m\nafter entering: 20s\naway: 10m to 4h\nidle: 8m\nmood: cross\nalways: yes\n' +
+      'after level up: 2m\nafter entering: 20s\naway: 10m to 4h\nidle: 8m\nevery: 20m to 60m\nafter: 69s\nchance: 25%\nmood: cross\nalways: yes\n' +
       'comebacks: no\nagain: More\noff: yes\n- x\n  button: A\n  reply: B',
   )
   expect(t).toEqual({
@@ -45,6 +45,9 @@ it('reads every other key', () => {
     afterEntering: 20_000,
     away: { min: 600_000, max: 14_400_000 },
     idle: 480_000,
+    every: { min: 1_200_000, max: 3_600_000 },
+    after: 69_000,
+    chance: 0.25,
     mood: 'cross',
     cooldown: 0,
     always: true,
@@ -53,6 +56,17 @@ it('reads every other key', () => {
     off: true,
     lines: [{ text: 'x', buttons: [{ label: 'A', reply: 'B' }] }],
   })
+})
+
+it.each([['25%', 0.25], ['1 in 4', 0.25], ['12.5 %', 0.125], ['100%', 1], ['1 IN 69', 1 / 69]])('reads a chance of %s', (text, chance) => {
+  expect(trigger(`when: death\nchance: ${text}\n- x`).chance).toBe(chance)
+})
+
+it.each(['often', '0%', '101%', '5 in 4', '1 in 0', '25'])("doesn't take %s for a chance", (text) => {
+  expect(inTrigger(`when: death\nchance: ${text}\n- x`)).toEqual([
+    { line: 5, text: `"${text}" isn't a chance. Try 25% or 1 in 4.` },
+  ])
+  expect(trigger(`when: death\nchance: ${text}\n- x`).off).toBe(true)
 })
 
 it('reads Windows line endings the same way', () => {
@@ -115,6 +129,7 @@ it.each([
   ['when: item checked\nprice: 1 div\n- x', '"1 div" isn\'t a price.'],
   ['when: item checked\nrarity: white\n- x', 'I don\'t know the rarity "white"'],
   ['when: item checked\nidentified: maybe\n- x', '"maybe" isn\'t yes or no.'],
+  ['when: tier changed\nmoved: dwn\n- x', 'I don\'t know the direction "dwn". Did you mean "down"?'],
   ['when: death\ntimes: often\n- x', '"often" isn\'t a number of times'],
   ['when: death\naway: 4h to 10m\n- x', '"4h to 10m" isn\'t a range'],
   ['when: death\ncooldown:\n- x', '"cooldown:" has nothing after it.'],
@@ -269,4 +284,20 @@ it('points at the lines in bosses.txt that name no boss', () => {
   expect(bossProblems(source).map((p) => p.line)).toEqual([4, 5, 6, 7, 8])
   expect(bossProblems(source)[0].text).toBe('I don\'t understand this. A boss is "ID: name", with no spaces in the ID. A note starts with >.')
   expect([...parseBosses(source)]).toEqual([['mavenboss', 'the Maven']])
+})
+
+describe('a trigger from a newer version', () => {
+  const read = (settings: string) => parseContent(`# Triggers\n## A\n${settings}\n- x`).triggers[0]
+
+  it.each([
+    ['a condition', 'when: poke\nweather: rain'],
+    ['a value of a condition', 'when: poke\nwhere: the moon'],
+    ['an event, with a message', 'when: level down\nlog: something'],
+  ])("is off when he doesn't know %s", (_what, settings) => {
+    expect(read(settings).off).toBe(true)
+  })
+
+  it("still works when he only doesn't know the mood", () => {
+    expect(read('when: poke\nmood: furious')).toMatchObject({ off: false, mood: 'idle' })
+  })
 })

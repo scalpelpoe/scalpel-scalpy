@@ -5,8 +5,11 @@ const EVENTS = [
   'death', 'suicide', 'level up', 'enter area', 'failed craft', 'item destroyed',
   'passive removed', 'trade accepted', 'back from afk', 'disconnect', 'idle in town', 'poke',
   'game started', 'item checked', 'filter changed', 'somebody else died',
+  'tier changed', 'no item found', 'trade rate limit', 'live search hit', 'scalpel updated',
+  'randomly', 'time in map', 'time in hideout',
 ] as const
-const PLACES = ['town', 'map', 'boss'] as const
+const PLACES = ['town', 'hideout', 'map', 'boss'] as const
+const MOVES = ['down', 'up'] as const
 export const RARITIES = ['normal', 'magic', 'rare', 'unique'] as const
 const WORDS = ['boss', 'level', 'reason', 'passive', 'map deaths', 'streak', 'price'] as const
 
@@ -31,11 +34,18 @@ export interface Trigger {
   times?: { n: number; within: number }
   away?: { min: number; max: number }
   idle?: number
+  /** For "when: randomly": he waits a random time between these. */
+  every?: { min: number; max: number }
+  /** For "when: time in map" and "when: time in hideout": how long the player has to stay there, alive. */
+  after?: number
+  /** From 0 to 1. Left out: always. */
+  chance?: number
   /** A name or a base type. */
   item?: string
   rarity?: (typeof RARITIES)[number]
   identified?: boolean
   price?: PriceLimit
+  moved?: (typeof MOVES)[number]
   mood: Mood
   cooldown: number
   always: boolean
@@ -82,7 +92,7 @@ const SETTING_KEYS = new Map<string, keyof Settings>([
 const FIXED_KEYS = Object.keys(DEFAULT_FIXED) as (keyof FixedText)[]
 const TRIGGER_KEYS = [
   'when', 'log', 'where', 'first visit', 'deaths in map', 'deaths in a row', 'after level up',
-  'after entering', 'times', 'away', 'idle', 'item', 'rarity', 'identified', 'price', 'mood', 'cooldown', 'always', 'comebacks', 'again', 'off',
+  'after entering', 'times', 'away', 'idle', 'every', 'after', 'chance', 'item', 'rarity', 'identified', 'price', 'moved', 'mood', 'cooldown', 'always', 'comebacks', 'again', 'off',
 ]
 const LINE_KEYS = ['button', 'reply', 'on death']
 const UNIT_MS: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000 }
@@ -184,7 +194,15 @@ function times(value: string, report: Report): Trigger['times'] {
   if (within !== undefined) return { n: Number(match[1]), within }
 }
 
-function range(value: string, report: Report): Trigger['away'] {
+function chance(value: string, report: Report): number | undefined {
+  const percent = /^(\d+(?:\.\d+)?)\s*%$/.exec(value)
+  const oneIn = /^(\d+)\s+in\s+(\d+)$/i.exec(value)
+  const found = percent ? Number(percent[1]) / 100 : oneIn ? Number(oneIn[1]) / Number(oneIn[2]) : 0
+  if (found > 0 && found <= 1) return found
+  report(`"${value}" isn't a chance. Try 25% or 1 in 4.`)
+}
+
+function range(value: string, example: string, report: Report): Trigger['away'] {
   const parts = value.split(/\s+to\s+|-/i)
   if (parts.length === 2) {
     const min = duration(parts[0].trim(), report)
@@ -192,7 +210,7 @@ function range(value: string, report: Report): Trigger['away'] {
     if (min === undefined || max === undefined) return
     if (min <= max) return { min, max }
   }
-  report(`"${value}" isn't a range. Try 10m to 4h, shortest first.`)
+  report(`"${value}" isn't a range. Try ${example}, shortest first.`)
 }
 
 function price(value: string, report: Report): PriceLimit | undefined {
@@ -224,12 +242,16 @@ function setTrigger(trigger: Trigger, key: string, value: string, report: Report
     case 'after level up': trigger.afterLevelUp = duration(value, report); break
     case 'after entering': trigger.afterEntering = duration(value, report); break
     case 'times': trigger.times = times(value, report); break
-    case 'away': trigger.away = range(value, report); break
+    case 'away': trigger.away = range(value, '10m to 4h', report); break
     case 'idle': trigger.idle = duration(value, report); break
+    case 'every': trigger.every = range(value, '20m to 60m', report); break
+    case 'after': trigger.after = duration(value, report); break
+    case 'chance': trigger.chance = chance(value, report); break
     case 'item': trigger.item = squash(value); break
     case 'rarity': trigger.rarity = oneOf(RARITIES, value, 'the rarity ', report); break
     case 'identified': trigger.identified = yesNo(value, report); break
     case 'price': trigger.price = price(value, report); break
+    case 'moved': trigger.moved = oneOf(MOVES, value, 'the direction ', report); break
     case 'mood': trigger.mood = oneOf(MOODS, value, 'the mood ', report) ?? trigger.mood; break
     case 'cooldown': trigger.cooldown = duration(value, report) ?? 0; break
     case 'always': trigger.always = yesNo(value, report) ?? false; break
@@ -407,7 +429,8 @@ export function parseContent(source: string): Content {
       if (line) return reportSetting(`"${lower}:" goes above the first "- " line. Is a "## " name missing?`)
       if (draft.keys.has(lower)) return reportSetting(`This trigger already has a "${lower}:". Is a "## " name missing?`)
       draft.keys.set(lower, number)
-      setTrigger(draft.trigger, lower, value, reportSetting)
+      // With a mood he doesn't know, it still fits the same things.
+      setTrigger(draft.trigger, lower, value, lower === 'mood' ? report : reportSetting)
     } else if (isSetting) {
       report(`"${lower}:" goes under "# Settings".`)
     } else if (isFixed) {
@@ -468,7 +491,9 @@ export function parseContent(source: string): Content {
 
   problems.push(...lint(drafts))
   problems.sort((a, b) => a.line - b.line)
-  return { settings, triggers: drafts.map((d) => d.trigger), fixed, problems }
+  // Without the setting he can't read, the trigger could go off all the time. It may be one that only a newer Scalpy has.
+  const triggers = drafts.map(({ trigger, unsure }) => (unsure ? { ...trigger, off: true } : trigger))
+  return { settings, triggers, fixed, problems }
 }
 
 /** One line of bosses.txt. Null for a note or a blank line, undefined for a mistake. */

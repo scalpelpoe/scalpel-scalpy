@@ -90,8 +90,12 @@ export function createReplay(content: Content, bosses: Map<string, string>, opti
       } else if (idle) {
         const end = Math.min(now, last + TICK_LIMIT)
         for (; nextTick < end; nextTick += TICK) {
+          const stay = tracker.stay(nextTick)
+          if (stay) consider(stay, nextTick)
           const moment = tracker.tick(nextTick, director.lastSpokeAt)
           if (moment) consider(moment, nextTick)
+          const random = tracker.random(nextTick, director.lastSpokeAt)
+          if (random) consider(random, nextTick)
         }
         // Skip the ticks past the limit without running them.
         if (nextTick < now) nextTick += Math.ceil((now - nextTick) / TICK) * TICK
@@ -120,7 +124,10 @@ export function createReplay(content: Content, bosses: Map<string, string>, opti
   }
 }
 
-const NOT_LOGGED: Trigger['when'][] = ['poke', 'item checked', 'filter changed']
+const NOT_LOGGED: Trigger['when'][] = [
+  'poke', 'item checked', 'filter changed',
+  'tier changed', 'no item found', 'trade rate limit', 'live search hit', 'scalpel updated',
+]
 
 function remark(t: Trigger): string {
   if (t.off) return ' (off)'

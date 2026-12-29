@@ -1,4 +1,5 @@
 import type { Count, Problem, Trigger, When } from './content.ts'
+import { isSafe } from './tracker.ts'
 
 /** A trigger as it was read, and where its parts are in scalpy.md. */
 export interface Draft {
@@ -22,16 +23,28 @@ const EVENTS_FOR: Record<string, { only?: When[]; never?: When[] }> = {
   '{streak}': { only: DEATHS },
   '{map deaths}': { only: DEATHS },
   '{price}': { only: CHECKED },
-  '{boss}': { never: ['idle in town', 'poke'] },
+  '{boss}': { never: ['idle in town', 'poke', 'time in hideout'] },
   '"deaths in map:"': { only: DEATHS },
   '"deaths in a row:"': { only: DEATHS },
   '"away:"': { only: ['back from afk'] },
   '"idle:"': { only: ['idle in town'] },
+  '"every:"': { only: ['randomly'] },
+  '"after:"': { only: ['time in map', 'time in hideout'] },
+  // Both come every second, so a chance would only make him wait a moment.
+  '"chance:"': { never: ['idle in town', 'randomly'] },
+  '"times:"': { never: ['randomly'] },
   '"item:"': { only: CHECKED },
   '"rarity:"': { only: CHECKED },
   '"identified:"': { only: CHECKED },
   '"price:"': { only: CHECKED },
-  '"log:"': { never: ['idle in town', 'poke', 'game started', 'item checked', 'filter changed', 'somebody else died'] },
+  '"moved:"': { only: ['tier changed'] },
+  '"log:"': {
+    never: [
+      'idle in town', 'poke', 'game started', 'item checked', 'filter changed', 'somebody else died',
+      'tier changed', 'no item found', 'trade rate limit', 'live search hit', 'scalpel updated',
+      'randomly', 'time in map', 'time in hideout',
+    ],
+  },
   '"first visit:"': { never: ['poke'] },
   '"after level up:"': { never: ['poke'] },
   '"after entering:"': { never: ['poke'] },
@@ -40,13 +53,15 @@ const ON_DEATH = ['{boss}', '{streak}', '{map deaths}']
 const CONDITIONS = [
   ['log', 'log'], ['first visit', 'firstVisit'], ['deaths in map', 'deathsInMap'], ['deaths in a row', 'deathsInARow'],
   ['after level up', 'afterLevelUp'], ['after entering', 'afterEntering'], ['away', 'away'], ['idle', 'idle'],
+  ['every', 'every'], ['after', 'after'], ['chance', 'chance'], ['times', 'times'],
   ['item', 'item'], ['rarity', 'rarity'], ['identified', 'identified'], ['price', 'price'],
+  ['moved', 'moved'],
 ] as const satisfies [string, keyof Trigger][]
 
-/** Without a `when`, only a "log:" sets it off. No game message has an item. */
+/** Without a `when`, only a "log:" sets it off. No game message has an item or a tier. */
 function mismatch(what: string, when: When | undefined): string | undefined {
   const { only, never } = EVENTS_FOR[what]
-  if (!when && only !== CHECKED) return
+  if (!when && only !== CHECKED && what !== '"moved:"') return
   if (only && !(when && only.includes(when))) return `${what} only works with ${only.map((e) => `"when: ${e}"`).join(' or ')}.`
   if (when && never?.includes(when)) return `${what} doesn't work with "when: ${when}".`
 }
@@ -70,11 +85,24 @@ function wordProblems({ trigger, keys, texts }: Draft): Problem[] {
 function conditionProblems({ trigger, keys }: Draft): Problem[] {
   const { when, log } = trigger
   if (!when && !log) return []
-  return CONDITIONS.flatMap(([key, field]) => {
+  const found = CONDITIONS.flatMap(([key, field]) => {
     const isSet = field === 'firstVisit' ? trigger.firstVisit : trigger[field] !== undefined
     const problem = isSet && mismatch(`"${key}:"`, when)
     return problem ? { line: keys.get(key)!, text: problem } : []
   })
+  if (when === 'randomly' && !keys.has('every')) {
+    found.push({ line: keys.get('when')!, text: '"when: randomly" needs an "every:", such as "every: 20m to 60m".' })
+  }
+  if (when === 'time in map' || when === 'time in hideout') {
+    const { where } = trigger
+    if (!keys.has('after')) {
+      found.push({ line: keys.get('when')!, text: `"when: ${when}" needs an "after:", such as "after: ${when === 'time in map' ? '69s' : '10m'}".` })
+    }
+    if (where && (when === 'time in map' ? isSafe(where) : where !== 'hideout')) {
+      found.push({ line: keys.get('where')!, text: `"where: ${where}" doesn't work with "when: ${when}".` })
+    }
+  }
+  return found
 }
 
 /** True when every number that fits `narrow` fits `wide` too. */
@@ -106,17 +134,22 @@ const hides = (a: Trigger, b: Trigger): boolean =>
   covers(a.afterEntering, b.afterEntering, (x, y) => x >= y) &&
   covers(a.away, b.away, (x, y) => x.min <= y.min && x.max >= y.max) &&
   covers(a.idle, b.idle, (x, y) => x <= y) &&
+  covers(a.after, b.after, (x, y) => x === y) &&
+  // Below a chance, the others still get their turn.
+  a.chance === undefined &&
   covers(a.item, b.item, (x, y) => x.toLowerCase() === y.toLowerCase()) &&
   covers(a.rarity, b.rarity, (x, y) => x === y) &&
   covers(a.identified, b.identified, (x, y) => x === y) &&
   covers(a.price, b.price, (x, y) => x.over === y.over && (x.over ? x.div <= y.div : x.div >= y.div)) &&
+  covers(a.moved, b.moved, (x, y) => x === y) &&
   covers(a.times, b.times, (x, y) => x.n <= y.n && x.within >= y.within)
 
 const canFire = ({ off, when, log }: Trigger) => !off && !!(when || log)
 
 function orderProblems(drafts: Draft[]): Problem[] {
   return drafts.flatMap(({ trigger, line }, index) => {
-    if (!canFire(trigger)) return []
+    // Each random one waits for its own time, so none of them is in the way of another.
+    if (!canFire(trigger) || trigger.when === 'randomly') return []
     const first = drafts.slice(0, index).find((d) => !d.unsure && canFire(d.trigger) && hides(d.trigger, trigger))
     if (!first) return []
     const advice = hides(trigger, first.trigger)

@@ -1,7 +1,7 @@
 import type { Button, FixedText, Mood, Settings } from './content.ts'
 import type { Say, Talk } from './director.ts'
 import { ART, createPuppet } from './draw.ts'
-import type { Moment } from './tracker.ts'
+import { type Moment, isSafe } from './tracker.ts'
 
 export type Clickable = 'none' | 'balloon' | 'all'
 export interface Rect { x: number; y: number; width: number; height: number }
@@ -29,7 +29,7 @@ export interface Stage {
 }
 
 export function clickable(s: { place: Moment['place']; msSinceDeath: number | null; deathButtons: number }): Clickable {
-  if (s.place === 'town') return 'all'
+  if (isSafe(s.place)) return 'all'
   return s.msSinceDeath !== null && s.msSinceDeath <= s.deathButtons ? 'balloon' : 'none'
 }
 

@@ -130,11 +130,12 @@ const rightClick = (target: EventTarget) => {
 }
 
 describe('clickable', () => {
-  const at = (place: 'town' | 'map' | 'boss', msSinceDeath: number | null = null) =>
+  const at = (place: 'town' | 'hideout' | 'map' | 'boss', msSinceDeath: number | null = null) =>
     clickable({ place, msSinceDeath, deathButtons: 10_000 })
 
   it('is only clickable where it is safe', () => {
     expect(at('town')).toBe('all')
+    expect(at('hideout')).toBe('all')
     expect(at('map')).toBe('none')
     expect(at('boss')).toBe('none')
     expect(at('map', 5_000)).toBe('balloon')

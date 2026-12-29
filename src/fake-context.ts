@@ -1,4 +1,4 @@
-import type { PoeItem, PriceEntry, ScalpelPluginContext } from '@scalpelpoe/plugin-sdk'
+import type { AppEvent, PoeItem, PriceEntry, ScalpelPluginContext } from '@scalpelpoe/plugin-sdk'
 import type { Rect } from './stage.ts'
 
 type Render = (container: HTMLElement) => (() => void) | void
@@ -17,6 +17,7 @@ export function fakeContext(stored: Record<string, unknown> | Map<string, unknow
   const data = stored instanceof Map ? stored : new Map(Object.entries(stored))
   const lineHandlers = new Set<(line: string) => void>()
   const itemHandlers = new Set<(item: PoeItem) => void>()
+  const appHandlers = new Set<(event: AppEvent) => void>()
   const filterHandlers = new Set<() => void>()
   const priceHandlers = new Set<() => void>()
   const visibilityHandlers = new Set<(visible: boolean) => void>()
@@ -35,6 +36,8 @@ export function fakeContext(stored: Record<string, unknown> | Map<string, unknow
     getCurrentZone: vi.fn((): { areaLevel: number; areaCode: string } | null => null),
     registerOverlay: vi.fn((_options: unknown, render: Render) => { renders.push(render) }),
     get: vi.fn(async (key: string): Promise<unknown> => data.get(key) ?? null),
+    /** Offline, until a test says otherwise. */
+    fetch: vi.fn(async (_url: string, _options?: { signal?: AbortSignal }): Promise<Response> => { throw new Error('offline') }),
     set: vi.fn(async (key: string, value: unknown) => { data.set(key, structuredClone(value)) }),
   }
   const { get, set, getPrices, unsubscribeLog, ...rest } = mocks
@@ -50,6 +53,8 @@ export function fakeContext(stored: Record<string, unknown> | Map<string, unknow
     storage: { get, set },
     prices: { getPrices, onChange: subscribe(priceHandlers) },
     filter: { onChange: subscribe(filterHandlers) },
+    scalpelVersion: '1.1.1',
+    onAppEvent: subscribe(appHandlers),
     onCurrentItem: subscribe(itemHandlers),
     onLogLine: subscribe(lineHandlers, unsubscribeLog),
     onOverlayVisibility: subscribe(visibilityHandlers),
@@ -57,7 +62,7 @@ export function fakeContext(stored: Record<string, unknown> | Map<string, unknow
   } as unknown as ScalpelPluginContext
 
   return {
-    ctx, data, mocks, regions, renders, lineHandlers, visibilityHandlers, filterHandlers, priceHandlers,
+    ctx, data, mocks, regions, renders, lineHandlers, visibilityHandlers, filterHandlers, priceHandlers, appHandlers,
     send(...lines: string[]) {
       for (const line of lines) for (const handler of [...lineHandlers]) handler(line)
     },
@@ -66,6 +71,9 @@ export function fakeContext(stored: Record<string, unknown> | Map<string, unknow
     },
     changePrices() {
       for (const handler of [...priceHandlers]) handler()
+    },
+    happen(event: AppEvent) {
+      for (const handler of [...appHandlers]) handler(event)
     },
     changeFilter() {
       for (const handler of [...filterHandlers]) handler()

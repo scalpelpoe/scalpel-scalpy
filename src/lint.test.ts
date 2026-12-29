@@ -78,6 +78,14 @@ describe('conditions', () => {
     ['filter changed', 'price: over 1 div', '"price:" only works with "when: item checked".'],
     ['death', 'item: Mirror of Kalandra', '"item:" only works with "when: item checked".'],
     ['death', 'rarity: rare', '"rarity:" only works with "when: item checked".'],
+    ['filter changed', 'moved: down', '"moved:" only works with "when: tier changed".'],
+    ['no item found', 'log: x', '"log:" doesn\'t work with "when: no item found".'],
+    ['death', 'every: 1m to 2m', '"every:" only works with "when: randomly".'],
+    ['death', 'after: 69s', '"after:" only works with "when: time in map" or "when: time in hideout".'],
+    ['time in hideout', 'log: x\nafter: 10m', '"log:" doesn\'t work with "when: time in hideout".'],
+    ['time in map', 'log: x\nafter: 69s', '"log:" doesn\'t work with "when: time in map".'],
+    ['randomly', 'chance: 25%\nevery: 1m to 2m', '"chance:" doesn\'t work with "when: randomly".'],
+    ['idle in town', 'chance: 25%', '"chance:" doesn\'t work with "when: idle in town".'],
     ['death', 'identified: no', '"identified:" only works with "when: item checked".'],
     ['death', 'identified: yes', '"identified:" only works with "when: item checked".'],
   ])('with %s, not %s', (when, condition, text) => {
@@ -93,6 +101,52 @@ describe('conditions', () => {
     ['item checked', 'item: Mirror of Kalandra\nrarity: normal\nidentified: no\nprice: over 1 div\nwhere: town\ntimes: 3 in 5m'],
   ])('with %s, %j', (when, conditions) => {
     expect(inTrigger(`when: ${when}\n${conditions}\n- x`)).toEqual([])
+  })
+
+  it('needs an "every:" for a random one, and nothing that counts events', () => {
+    expect(inTrigger('when: randomly\n- x')).toEqual([
+      { line: 3, text: '"when: randomly" needs an "every:", such as "every: 20m to 60m".' },
+    ])
+    expect(inTrigger('when: randomly\nevery: 1m to 2m\ntimes: 2 in 5m\n- x')).toEqual([
+      { line: 5, text: '"times:" doesn\'t work with "when: randomly".' },
+    ])
+    expect(inTrigger('when: randomly\nevery: 1m to 2m\nlog: x\n- x')).toEqual([
+      { line: 5, text: '"log:" doesn\'t work with "when: randomly".' },
+    ])
+  })
+
+  it('needs a time for time in map, and a place where it counts', () => {
+    expect(inTrigger('when: time in map\n- x')).toEqual([
+      { line: 3, text: '"when: time in map" needs an "after:", such as "after: 69s".' },
+    ])
+    expect(inTrigger('when: time in map\nafter: 69s\nwhere: hideout\n- x')).toEqual([
+      { line: 5, text: '"where: hideout" doesn\'t work with "when: time in map".' },
+    ])
+    expect(inTrigger('when: time in map\nafter: 69s\nwhere: boss\nchance: 1 in 4\nfirst visit: yes\n- {boss}')).toEqual([])
+  })
+
+  it('needs a time for time in hideout, and no other place', () => {
+    expect(inTrigger('when: time in hideout\n- x')).toEqual([
+      { line: 3, text: '"when: time in hideout" needs an "after:", such as "after: 10m".' },
+    ])
+    expect(inTrigger('when: time in hideout\nafter: 10m\nwhere: map\n- x')).toEqual([
+      { line: 5, text: '"where: map" doesn\'t work with "when: time in hideout".' },
+    ])
+    expect(inTrigger('when: time in hideout\nafter: 10m\n- {boss}')).toEqual([
+      { line: 5, text: '{boss} doesn\'t work with "when: time in hideout".' },
+    ])
+    expect(inTrigger('when: time in hideout\nafter: 10m\nwhere: hideout\nchance: 50%\n- x')).toEqual([])
+  })
+
+  it('lets other times, and anything after a chance, stand below', () => {
+    expect(inTrigger('when: time in map\nafter: 69s\n- x\n## B\nwhen: time in map\nafter: 10m\n- y')).toEqual([])
+    expect(inTrigger('when: death\nchance: 25%\n- x\n## B\nwhen: death\n- y')).toEqual([])
+    expect(inTrigger('when: death\n- x\n## B\nwhen: death\nchance: 25%\n- y')).toHaveLength(1)
+    expect(inTrigger('when: time in map\nafter: 69s\n- x\n## B\nwhen: time in map\nafter: 69s\n- y')).toHaveLength(1)
+  })
+
+  it('lets random ones for the same place stand next to each other', () => {
+    expect(inTrigger('when: randomly\nevery: 1m to 2m\n- x\n## B\nwhen: randomly\nevery: 1h to 2h\n- y')).toEqual([])
   })
 
   it('knows that no game message has an item', () => {
@@ -156,6 +210,7 @@ describe('a trigger he never gets to', () => {
     ['when: item checked\nprice: over 5 div', 'when: item checked\nprice: over 1 div'],
     ['when: item checked\nprice: over 1 div', 'when: item checked\nprice: under 5 div'],
     ['when: item checked\nidentified: no', 'when: item checked\nidentified: yes'],
+    ['when: tier changed\nmoved: up', 'when: tier changed\nmoved: down'],
     ['when: item checked\nrarity: normal', 'when: item checked\nrarity: rare'],
     ['log: slain', 'when: death'],
     ['log: this chest is locked', 'log: chest'],

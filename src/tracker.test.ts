@@ -42,11 +42,11 @@ it('counts a streak', () => {
   expect(facts.map((f) => momentOf(f)?.deathsInARow)).toEqual([1, 2, 3, 1])
 })
 
-it('seed 1 is town', () => {
+it('seed 1 is a town, or a hideout', () => {
   const t = make()
   const [entered, died] = feed(t, [[0, town], [1, slain()]])
-  expect(t.place).toBe('town')
-  expect(momentOf(entered)).toMatchObject({ when: 'enter area', place: 'town', visits: 1, sinceEntering: 0 })
+  expect(t.place).toBe('hideout')
+  expect(momentOf(entered)).toMatchObject({ when: 'enter area', place: 'hideout', visits: 1, sinceEntering: 0 })
   expect(momentOf(died)).toMatchObject({ deathsInARow: 1, values: { streak: '1' } })
   expect(momentOf(died)?.deathsInMap).toBeUndefined()
 })
@@ -202,10 +202,23 @@ it('takes unjoined names as the player for the replay', () => {
   expect(momentOf(facts[3])).toMatchObject({ when: 'death', sinceLevelUp: 1000 })
 })
 
-it('ignores unknown level-ups', () => {
+it('takes a level-up for yours, unless it knows better', () => {
   const t = make()
-  expect(send(t, 0, levelUp('Newchar'))).toBeNull()
-  expect(momentOf(send(t, 1, slain()))?.sinceLevelUp).toBeUndefined()
+  const level = (name: string) => momentOf(send(t, 0, levelUp(name)))?.when
+  expect(level('Newchar')).toBe('level up')
+  expect(t.names()).toEqual(['Testchar'])
+  send(t, 0, ': Friendo has joined the area.')
+  expect(level('Friendo')).toBeUndefined()
+  expect(send(t, 0, slain('Stranger'))).toMatchObject({ type: 'ask' })
+  t.answer('Stranger', false)
+  expect(level('Stranger')).toBeUndefined()
+  expect(level('Testchar')).toBe('level up')
+})
+
+it("doesn't measure your death from a stranger's level-up", () => {
+  const t = make()
+  send(t, 0, levelUp('Stranger'))
+  expect(momentOf(send(t, 30, slain()))?.sinceLevelUp).toBeUndefined()
 })
 
 it('measures from your own level-up', () => {
@@ -238,11 +251,11 @@ it('measures time away', () => {
   expect(momentOf(back)).toMatchObject({ when: 'back from afk', away: 700_000 })
 })
 
-it('idle needs town and focus', () => {
+it('idle needs a town or hideout, and focus', () => {
   const t = make()
   send(t, 0, town)
   expect(t.tick(540_000, null)).toEqual({
-    when: 'idle in town', place: 'town', visits: 1, idle: 540_000, sinceEntering: 540_000, values: {},
+    when: 'idle in town', place: 'hideout', visits: 1, idle: 540_000, sinceEntering: 540_000, values: {},
   })
   send(t, 541, '[WINDOW] Lost focus')
   expect(t.tick(542_000, null)).toBeNull()
@@ -300,7 +313,7 @@ describe('arriving', () => {
     feed(t, [[1, '[WINDOW] Lost focus'], [2, town]])
     expect(t.arrive(3000)).toBeNull()
     send(t, 4, '[WINDOW] Gained focus')
-    expect(t.arrive(5000)).toMatchObject({ when: 'game started', place: 'town' })
+    expect(t.arrive(5000)).toMatchObject({ when: 'game started', place: 'hideout' })
     send(t, 6, area('MapStrand', 5))
     expect(t.arrive(7000)).toBeNull()
   })
@@ -324,8 +337,114 @@ it('notices what the log does not show, and takes it as a sign of life', () => {
   feed(t, [[0, area('MavenBoss', 5)], [1, town]])
   const item = { names: ['Mirror of Kalandra'], identified: true }
   expect(t.notice('item checked', 600_000, { item, values: { price: '3 div' } })).toMatchObject({
-    when: 'item checked', place: 'town', item, values: { price: '3 div' },
+    when: 'item checked', place: 'hideout', item, values: { price: '3 div' },
   })
+  expect(t.notice('tier changed', 600_000, { moved: 'down' })).toMatchObject({ when: 'tier changed', moved: 'down', values: {} })
   expect(t.notice('filter changed', 600_000)).toMatchObject({ when: 'filter changed', values: {} })
   expect(t.tick(1_200_000, 500_000)?.when).toBe('idle in town')
+})
+
+it("doesn't take a live search hit for a sign of life", () => {
+  const t = make()
+  feed(t, [[0, town]])
+  t.notice('live search hit', 600_000)
+  expect(t.tick(1_200_000, 500_000)).toBeNull()
+})
+
+describe('time in a map', () => {
+  const MAP = area('MapStrand', 5)
+  /** Looks every second, as he does, and returns the time each look covers. */
+  function look(t: Tracker, from: number, to: number) {
+    let last: ReturnType<Tracker['stay']> = null
+    for (let s = from; s <= to; s++) last = t.stay(s * 1000)
+    return last?.stayed
+  }
+
+  it('counts from the entrance, in maps and boss arenas', () => {
+    const t = make()
+    send(t, 0, MAP)
+    expect(look(t, 0, 69)).toEqual({ from: 68_000, to: 69_000 })
+    expect(t.stay(70_000)).toMatchObject({ when: 'time in map', place: 'map', visits: 1 })
+    send(t, 100, area('MavenBoss', 5))
+    expect(look(t, 100, 105)).toEqual({ from: 4000, to: 5000 })
+  })
+
+  it('starts again after a death, but not after the death of somebody else', () => {
+    const t = make()
+    feed(t, [[0, MAP], [1, ': Friend has joined the area.']])
+    look(t, 0, 10)
+    send(t, 10, slain('Friend'))
+    expect(look(t, 11, 20)).toEqual({ from: 19_000, to: 20_000 })
+    send(t, 20, slain())
+    expect(look(t, 21, 30)).toEqual({ from: 9000, to: 10_000 })
+    // It may be the player's.
+    send(t, 30, slain('Newchar'))
+    expect(look(t, 31, 40)).toEqual({ from: 9000, to: 10_000 })
+  })
+
+  it('needs the game in front, somebody there, and a map', () => {
+    const t = make()
+    expect(look(t, 0, 5)).toBeUndefined()
+    feed(t, [[5, MAP], [6, '[WINDOW] Lost focus']])
+    expect(look(t, 6, 10)).toBeUndefined()
+    feed(t, [[10, '[WINDOW] Gained focus'], [11, ': AFK mode is now ON']])
+    expect(look(t, 11, 15)).toBeUndefined()
+    send(t, 16, ': AFK mode is now OFF')
+    expect(look(t, 16, 20)).toEqual({ from: 14_000, to: 15_000 })
+    send(t, 21, area('1_1_town', 1))
+    expect(look(t, 21, 30)).toBeUndefined()
+  })
+
+  it('has its own moment in a hideout', () => {
+    const t = make()
+    feed(t, [[0, MAP], [50, town]])
+    look(t, 0, 60)
+    expect(t.stay(61_000)).toMatchObject({ when: 'time in hideout', place: 'hideout', stayed: { from: 10_000, to: 11_000 } })
+  })
+
+  it("doesn't make up for the time he wasn't looking", () => {
+    const t = make()
+    send(t, 0, MAP)
+    look(t, 0, 10)
+    expect(t.stay(600_000)).toBeNull()
+    expect(t.stay(601_000)?.stayed).toEqual({ from: 600_000, to: 601_000 })
+  })
+})
+
+describe('random moments', () => {
+  const MAP = area('MapStrand', 5)
+
+  it.each([['1_1_town', 'town'], ['G_Endgame_Town', 'town'], ['HideoutCanal', 'hideout'], ['hideoutcanal', 'hideout']])(
+    'come in %s, a %s', (id, place) => {
+      const t = make()
+      send(t, 0, area(id, 1))
+      expect(t.random(60_000, null)).toMatchObject({ when: 'randomly', place, sinceEntering: 60_000 })
+    })
+
+  it('come in maps and boss arenas', () => {
+    const t = make()
+    send(t, 0, MAP)
+    expect(t.random(1000, null)).toMatchObject({ place: 'map' })
+    send(t, 2, area('MavenBoss', 5))
+    expect(t.random(3000, null)).toMatchObject({ place: 'boss', values: { boss: 'the Maven' } })
+  })
+
+  it('need the game in front, an area, and somebody there', () => {
+    const t = make()
+    expect(t.random(0, null)).toBeNull()
+    feed(t, [[0, MAP], [1, '[WINDOW] Lost focus']])
+    expect(t.random(2000, null)).toBeNull()
+    feed(t, [[3, '[WINDOW] Gained focus'], [4, ': AFK mode is now ON']])
+    expect(t.random(5000, null)).toBeNull()
+    send(t, 6, ': AFK mode is now OFF')
+    expect(t.random(7000, null)).not.toBeNull()
+  })
+
+  it('stop after he has spoken, until something happens', () => {
+    const t = make()
+    send(t, 0, MAP)
+    expect(t.random(20_000, 10_000)).toBeNull()
+    send(t, 30, ': Something happened.')
+    expect(t.random(31_000, 10_000)).not.toBeNull()
+  })
 })

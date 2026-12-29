@@ -1,4 +1,5 @@
 > Everything Scalpy says, and when he says it. Save it, and the preview updates.
+> Push it to main on GitHub, and everybody gets it the next time they start Scalpel.
 > A line that starts with > is a note to yourself. He never sees it.
 >
 > HOW TO WRITE
@@ -17,15 +18,20 @@
 >   when: death, suicide, level up, enter area, failed craft, item destroyed,
 >         passive removed, trade accepted, back from afk, disconnect,
 >         idle in town, poke, game started, somebody else died,
->         filter changed, item checked (a price check or a filter lookup)
+>         randomly, time in map, time in hideout, filter changed,
+>         item checked (a price check or a filter lookup),
+>         and from Scalpel 1.1.1-rc3 on: tier changed, no item found,
+>         trade rate limit, live search hit, scalpel updated
 >   log:  any text from a game message, for a trigger of your own
 >
 > NARROW IT DOWN (all optional)
->   where: town, map or boss         deaths in map: 3, 6
+>   where: town, hideout, map, boss  deaths in map: 3, 6
 >   first visit: yes                 deaths in a row: 3, 5   (or 3+)
 >   times: 3 in 30s                  after level up: 2m
 >   away: 10m to 4h                  after entering: 20s
->   idle: 8m
+>   idle: 8m                         chance: 25%             (or 1 in 4)
+>
+>   With a "chance:", he picks the next trigger that fits when it isn't its turn.
 >
 > ONLY FOR "when: item checked" (needs a filter loaded in Scalpel)
 >   item: Mirror of Kalandra         its full name, or its base type
@@ -34,6 +40,19 @@
 >   rarity: normal                   normal, magic, rare or unique
 >   identified: no
 >   The same item again within a minute doesn't count.
+>
+> ONLY FOR "when: randomly" (needs it)
+>   every: 20m to 60m                he picks a time in between, and a new one after
+>                                    each line. Only time in the game counts, and
+>                                    with a "where:" only time in that place.
+>
+> ONLY FOR "when: time in map" AND "when: time in hideout" (both need it)
+>   after: 69s                       how long you've been in there. It starts again
+>                                    when you come in again, or die. For a map, zones
+>                                    and boss arenas count too.
+>
+> ONLY FOR "when: tier changed"
+>   moved: down                      or up. Down is a lower tier, or hidden.
 >
 > HOW IT FEELS
 >   mood: idle, tip, smug, laugh, shock, sad, cross, bored
@@ -114,6 +133,7 @@ cooldown: 2h
 
 - That tab is full. This is the business model believe it or not.
 - No space. But you should definitely hold on to all that trash in there.
+- It looks like you're trying to keep everything. Would you like help letting go?
 
 ## Trade cancelled
 log: Trade cancelled
@@ -121,6 +141,7 @@ mood: smug
 cooldown: 30m
 
 - See this is why we don't trade in person.
+- It looks like you're trying to make a trade. It looks like they're trying not to.
 
 ## No portals here
 log: Portals are disabled here
@@ -242,6 +263,15 @@ always: yes
 - That was quick. I hadn't even finished loading.
 - You were in there for less time than the loading screen.
 
+## Death: wrong program
+when: death
+chance: 1 in 20
+mood: shock
+always: yes
+comebacks: yes
+
+- Press Ctrl+Z to undo. Wait, no. That's the other program. You're just dead.
+
 ## Death: any other
 when: death
 mood: laugh
@@ -256,6 +286,11 @@ comebacks: yes
 - If I were useful this is where I would recommend how to fix your build. It needs it.
 - That was a white mob. I want that on the record.
 - I thought the build guide said it was tanky.
+- Exile has stopped responding. Would you like to send an error report?
+  button: Send
+  reply: Sent. They laughed.
+  button: Don't send
+  reply: I already sent it.
 
 ## Disconnected
 when: disconnect
@@ -264,6 +299,7 @@ cooldown: 5m
 always: yes
 
 - You disconnected. Are you trying to avoid me?
+- It looks like you're trying to leave. The server beat you to it.
 
 ## Walked into a boss
 when: enter area
@@ -276,6 +312,7 @@ cooldown: 30m
   button: Do tell
   reply: Don't die lmao
   on death: I thought I said don't die
+- It looks like you're trying to fight {boss}. Would you like help writing a will?
 
 ## Crafting badly
 when: failed craft
@@ -285,6 +322,7 @@ cooldown: 20m
 
 - The game says: "{reason}" Click harder.
 - It'll work next time, keep going.
+- Would you like to undo that? So would everyone.
 
 ## Destroyed an item
 when: item destroyed
@@ -292,6 +330,7 @@ mood: shock
 cooldown: 15m
 
 - Wait I needed that for my build!
+- It looks like you're trying to throw away your worst item. You missed. It's still equipped.
 
 ## Levelled up
 when: level up
@@ -305,6 +344,8 @@ cooldown: 15m
   button: Do tell
   reply: Another travel node, since you seem to love those
   on death: I guess the travel node didn't help
+- Congratulations, you've reached page {level}. Level. I meant level.
+- Would you like to use the Passive Tree Wizard? It picks at random. It'd still be an upgrade.
 
 ## Respec
 when: passive removed
@@ -315,6 +356,7 @@ cooldown: 30m
 - You removed {passive}. That was the one holding it together.
 - Wait no that passive was actually helping! JK
 - This tinkering is definitely going to help this time.
+- It looks like you're trying to fix your build. Have you tried a different one?
 
 ## Trade
 when: trade accepted
@@ -332,6 +374,9 @@ cooldown: 30m
 
 - You're back. Nothing died while you were gone. Best run we've had.
 - Being AFK was your best defensive layer.
+- Welcome back. I recovered an unsaved version of your document.
+  button: My document?
+  reply: Your character. It was also full of errors.
 
 ## Bad tip
 when: idle in town
@@ -356,6 +401,146 @@ again: Another tip
 - GGG stands for Grinding Gear Greg
   button: Who's Greg?
   reply: The GGG guy
+- It looks like you're writing a letter. Would you like help?
+  button: What?
+  reply: Exile. I meant exile. You're writing an exile.
+- Would you like help with this map?
+  button: Just die without help
+  reply: That's the spirit.
+  on death: See? You didn't need me at all.
+  button: Don't show this again
+  reply: Okay. I'll show it more often.
+
+## 69 seconds
+when: time in map
+after: 69s
+chance: 10%
+first visit: yes
+mood: smug
+always: yes
+
+- You have been in this map for 69 seconds without dying, nice.
+
+## Long map: 5 minutes
+when: time in map
+after: 5m
+chance: 50%
+mood: bored
+always: yes
+
+- Five minutes. Are you clearing the map or renting it?
+- Five minutes in one map. The build guide said two.
+- Still in here? The monsters are starting to learn your name.
+- It looks like you're trying to full clear. Your damage has other plans.
+- Five minutes and you're still alive. One of those is impressive.
+
+## Long map: 10 minutes
+when: time in map
+after: 10m
+mood: smug
+always: yes
+
+- Ten minutes. Other people have finished the league by now.
+- Ten minutes in here. Is the boss okay? Are you okay?
+- I've seen glaciers with better clear speed.
+- Are you stuck? Have you tried dying? It's the fastest way out.
+
+## Long map: 20 minutes
+when: time in map
+after: 20m
+mood: shock
+always: yes
+
+- Twenty minutes. I'm changing your address.
+- Twenty minutes in one map. At this point it's a hideout.
+- Did you fall asleep? Blink twice if you fell asleep.
+
+## Hideout: 10 minutes
+when: time in hideout
+after: 10m
+chance: 50%
+mood: bored
+always: yes
+
+- Ten minutes. Did you forget how the map device works?
+  button: Yes
+  reply: Put the map in. Then die. You'll remember.
+  button: I'm crafting
+  reply: Oh no.
+- You haven't died in ten minutes. This might be your best build yet.
+- It looks like you're sorting your stash. Would you like help throwing it all away?
+  button: No
+  reply: That's what's wrong with your stash.
+- Ten minutes in here. The maps are starting to feel safe.
+
+## Hideout: 20 minutes
+when: time in hideout
+after: 20m
+mood: smug
+always: yes
+
+- Are you waiting for a trade? They're not coming.
+  button: They said 2 minutes
+  reply: They always say 2 minutes.
+- Twenty minutes. Your map device thinks you moved out.
+- The monsters sent a card. They miss you.
+  button: Aww
+  on death: They really did miss you.
+
+## Hideout: 30 minutes
+when: time in hideout
+after: 30m
+mood: bored
+always: yes
+
+- Thirty minutes. This is just The Sims now.
+- Half an hour and no loot. So, a normal map for you.
+- You know you can close the game, right?
+  button: Never
+  reply: That's the spirit. That's also the problem.
+
+## Random: town
+when: randomly
+every: 10m to 30m
+where: town
+mood: tip
+
+- Everyone here has a quest for you. None of them pay well.
+- You've been in town a while. The monsters are starting to relax.
+- It looks like you're shopping. Have you tried having currency?
+- Would you like to save your changes before closing?
+  button: Closing what?
+  reply: Sorry. Old job.
+- You haven't clicked on me in a while. Is everything okay?
+  button: I'm fine
+  reply: That's what the last guy said.
+
+## Random: hideout
+when: randomly
+every: 15m to 45m
+where: hideout
+mood: smug
+
+- I like what you've done with the place. It's brave.
+- It looks like you're avoiding a map. Would you like help with that?
+- Lovely hideout. You must spend a lot of time not playing.
+- Your columns are uneven. Select them all and press AutoFit.
+  button: My what?
+  reply: Your stash tabs. Obviously. I've always worked here.
+- Tip of the day: never turn off the tip of the day.
+  button: Turn it off
+  reply: I can't hear you. I'm a scalpel.
+
+## Random: map
+when: randomly
+every: 15m to 45m
+where: map
+mood: idle
+
+- It looks like you're clearing a map. Have you tried dodging?
+- I've been counting your mistakes. I ran out of fingers. I don't have fingers.
+- You missed a chest back there. It was probably nothing.
+- Try a pivot table. Crap, wrong program. Try a pivot. Away from the boss.
 
 ## Game started
 when: game started
@@ -365,6 +550,8 @@ cooldown: 4h
 - You're back. I kept your spot on the floor warm.
 - Good to see you. I'll try and actually be helpful this time.
 - Hi, I'm Scalpy and I'm here to definitely help you and not be annoying.
+- Welcome to Microsoft W... Wraeclast. Welcome to Wraeclast.
+- Hi! I'm your assistant. You didn't ask for one. Nobody ever does.
 
 ## Checked a Mirror
 when: item checked
@@ -409,6 +596,7 @@ cooldown: 2h
 always: yes
 
 - Five filter changes. Look out Neversink.
+- It looks like you're trying to hide all the bad loot. Then what would you pick up?
 
 ## Changed the filter
 when: filter changed
@@ -420,6 +608,51 @@ cooldown: 1h
   button: Wait, no
   reply: You weren't gonna drop one anyways
   on death: That monster was going to drop your mirror, too
+- I checked your filter for mistakes. I found one. It's you.
+
+## Moved an item to another tier
+when: tier changed
+moved: down
+mood: smug
+cooldown: 30m
+
+- You moved it down a tier. It'll remember that when it drops.
+
+## Pressed the hotkey on nothing
+when: no item found
+times: 3 in 30s
+mood: bored
+cooldown: 30m
+
+- There's no item under your cursor. Best price check of the day, though.
+- I don't like it when you dry fire.
+- Well at least you got the hotkey right
+
+## Trade site told you to wait
+when: trade rate limit
+mood: laugh
+cooldown: 30m
+
+- The trade site needs a break from you. I understand.
+- It looks like you're trying to price check an item. I can help with that.
+  button: Do tell
+  reply: 25% less than you want it to be
+
+## Live search found something
+when: live search hit
+mood: tip
+cooldown: 20m
+
+- It found one! Think about it for a minute first. There's no rush.
+- Woah live search integration, you're a real sniper
+
+## Scalpel updated
+when: scalpel updated
+mood: smug
+always: yes
+
+- Scalpel got an update. I didn't. I don't need one.
+- Woah you updated Scalpel, maybe it will suck less than this build now.
 
 ## Somebody else died
 when: somebody else died
@@ -428,16 +661,50 @@ cooldown: 20m
 
 - That wasn't you that died this time. Write down the date.
 
+## Poked: won't stop
+when: poke
+times: 5 in 15s
+mood: shock
+always: yes
+
+- If you attacked as often as you poked me your build might actually do damage.
+- Are you farming me? The drop rate is zero.
+- I'm not a map device. Clicking me won't open anything.
+- Somewhere, a map is getting cold.
+- Do you want to talk about it?
+  button: No
+  reply: Great. Me neither.
+
+## Poked: in a good mood
+when: poke
+chance: 1 in 4
+mood: laugh
+always: yes
+
+- Hehe. Stop. That tickles.
+- Boop. Now we're even.
+- Poking me is my kink.
+
 ## Poked
 when: poke
 mood: cross
 always: yes
 
-- Poking me is my kink.
 - Do that again and I'll hide mirrors on your filter.
   button: You can do that?
   reply: Maybe we should figure out how to get more than 3 div an hour before we worry about your mirrors
 - Keep going, I'm almost there.
+- Are you sure you want to delete your assistant?
+  button: Yes
+  reply: Access denied.
+- Ow, that's my face.
+- You click on me more than you click on loot.
+- Careful. I do more damage than your build.
+- I'm a surgical instrument. Show some respect.
+- Can I help you? That was a joke. I can't.
+  button: Please try
+  reply: Okay. Have you tried not dying?
+- How come we never play nightcrawlers anymore?
 
 > An example of a trigger of your own. Delete "off: yes" to turn it on.
 ## Example: locked chest

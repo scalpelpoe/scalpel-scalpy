@@ -102,6 +102,26 @@ it('ticks in town, unless idle is off', () => {
   expect(run(lines, { idle: false }).counts).toEqual({})
 })
 
+it('has the random ones too', () => {
+  const random = parseContent('# Triggers\n## Now and then\nwhen: randomly\nevery: 5m to 5m\nwhere: map\n- Hi.')
+  const replay = createReplay(random, bosses)
+  for (const line of [
+    at('10:00:00', area('MapStrand')), at('10:06:00', ': Something happened.'), at('10:12:00', area('HideoutCanal', 1)),
+    at('11:00:00', ': Something happened.'),
+  ]) replay.play(line)
+  expect(replay.result().counts).toEqual({ 'Now and then': 2 })
+})
+
+it('has the time in a map too', () => {
+  const nice = parseContent('# Triggers\n## Nice\nwhen: time in map\nafter: 69s\n- Nice.')
+  const replay = createReplay(nice, bosses)
+  for (const line of [
+    at('10:00:00', area('MapStrand')), at('10:01:00', area('HideoutCanal', 1)), at('10:10:00', area('MapStrand')),
+    at('10:30:00', ': Something happened.'),
+  ]) replay.play(line)
+  expect(replay.result().counts).toEqual({ Nice: 1 })
+})
+
 it('says one idle line into a quiet log, and another once something happens', () => {
   const town = at('10:00:00', area('HideoutCanal', 1))
   expect(run([town, at('23:00:00', ': Something happened.')]).said).toBe(1)

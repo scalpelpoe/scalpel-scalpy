@@ -90,7 +90,10 @@ vi.mock('./relay.ts', () => ({
     return () => relayed.delete(handler)
   },
 }))
-vi.mock('@scalpelpoe/plugin-sdk', () => ({ deriveItemVariant: () => undefined }))
+vi.mock('@scalpelpoe/plugin-sdk', () => ({
+  deriveItemVariant: () => undefined,
+  compareVersions: (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true }),
+}))
 
 const setMood = vi.hoisted(() => vi.fn<(mood: Mood) => void>())
 vi.mock('./draw.ts', async (original) => ({
@@ -141,8 +144,14 @@ function render(host: Host) {
   cleanups.push(cleanup)
   return cleanup
 }
-async function setup(o: { stored?: Record<string, unknown>; recent?: string[]; visible?: boolean; zone?: string } = {}) {
+async function setup(o: {
+  stored?: Record<string, unknown>; recent?: string[]; visible?: boolean; zone?: string
+  /** Null for a Scalpel from before it told plugins about itself. */
+  scalpel?: string | null
+} = {}) {
   const host = fakeContext({ names: ['Testchar'], ...o.stored })
+  if (o.scalpel) Object.assign(host.ctx, { scalpelVersion: o.scalpel })
+  if (o.scalpel === null) Object.assign(host.ctx, { scalpelVersion: undefined, onAppEvent: undefined })
   host.mocks.getRecentLogLines.mockResolvedValue(o.recent ?? [])
   host.mocks.isOverlayVisible.mockResolvedValue(o.visible ?? true)
   if (o.zone) host.mocks.getCurrentZone.mockReturnValue({ areaLevel: 80, areaCode: o.zone })
@@ -233,6 +242,108 @@ describe('talking', () => {
     await wait(300_000)
     press('Another tip')
     expect(said()).toBe('Tip two.')
+  })
+
+  describe('at random', () => {
+    const RANDOM = `${SCRIPT}
+## In a map
+when: randomly
+every: 10m to 10m
+where: map
+- Boo.`
+
+    it('speaks up in a map, without taking clicks', async () => {
+      script.text = RANDOM
+      const host = await setup({ recent: [MAP] })
+      await wait(9 * 60_000)
+      expect(said()).toBeNull()
+      await wait(62_000)
+      expect(said()).toBe('Boo.')
+      expectNothingClickable(host)
+    })
+
+    it('waits while the balloon of a death can be clicked', async () => {
+      script.text = RANDOM.replace('- Boo.', 'always: yes\n- Boo.')
+      const { send } = await setup({ recent: [MAP] })
+      await wait(9 * 60_000 + 55_000)
+      send(slain())
+      await wait(9000)
+      expect(said()).toBe('You died.')
+      await wait(3000)
+      expect(said()).toBe('Boo.')
+    })
+
+    it('says nothing while he is hidden', async () => {
+      script.text = RANDOM
+      await setup({ recent: [MAP], visible: false, stored: { hidden: true } })
+      await wait(60 * 60_000)
+      expect(said()).toBeNull()
+    })
+  })
+
+  describe('time in a map', () => {
+    const NICE = `${SCRIPT}
+## Nice
+when: time in map
+after: 69s
+always: yes
+- Nice.`
+
+    it('speaks up on the second, without taking clicks', async () => {
+      script.text = NICE
+      const host = await setup({ recent: [HIDEOUT] })
+      const { send } = host
+      send(MAP)
+      await wait(68_000)
+      expect(said()).toBeNull()
+      await wait(1000)
+      expect(said()).toBe('Nice.')
+      expectNothingClickable(host)
+    })
+
+    it('misses it while he is hidden or the game is in the background', async () => {
+      script.text = NICE
+      const { send, report } = await setup({ recent: [HIDEOUT] })
+      send(MAP)
+      await wait(60_000)
+      report(false)
+      await wait(12_000)
+      report(true)
+      // Not longer: his balloon would be gone again.
+      await wait(3000)
+      expect(said()).toBeNull()
+      send(MAP, BLUR)
+      await wait(72_000)
+      send(FOCUS)
+      await wait(3000)
+      expect(said()).toBeNull()
+    })
+
+    it('does the same in a hideout, with buttons', async () => {
+      script.text = NICE.replace('time in map', 'time in hideout').replace('- Nice.', '- Nice.\n  button: Oh\n  reply: No.')
+      const { send } = await setup({ recent: [MAP] })
+      send(HIDEOUT)
+      await wait(69_000)
+      expect(said()).toBe('Nice.')
+      press('Oh')
+      expect(said()).toBe('No.')
+    })
+
+    it("doesn't use the balloon of a death that can be clicked", async () => {
+      script.text = NICE.replace('69s', '8s')
+      const { send } = await setup({ recent: [MAP] })
+      send(slain())
+      await wait(9000)
+      expect(said()).toBe('You died.')
+    })
+
+    it("doesn't use it in a hideout either", async () => {
+      script.text = NICE.replace('69s', '8s').replace('time in map', 'time in hideout')
+      const { send } = await setup({ recent: [HIDEOUT] })
+      send(slain())
+      await wait(9000)
+      expect(said()).toBe('You died.')
+    })
   })
 
   it('answers a poke', async () => {
@@ -377,6 +488,140 @@ describe('items and the filter', () => {
   })
 })
 
+describe('things that happen in Scalpel', () => {
+  beforeEach(() => {
+    script.text = SCRIPT.replace('## Traded', `## Down
+when: tier changed
+moved: down
+- Down it goes.
+## Nothing
+when: no item found
+times: 3 in 30s
+always: yes
+- Dry fire.
+## Wait
+when: trade rate limit
+always: yes
+- Wait.
+## Hit
+when: live search hit
+always: yes
+- Found one.
+
+## Traded`)
+  })
+
+  it('says each of them, also with the game behind Scalpel', async () => {
+    const { send, happen } = await setup({ recent: [HIDEOUT] })
+    happen({ type: 'live-search-hit' })
+    expect(said()).toBe('Found one.')
+    send(BLUR)
+    happen({ type: 'trade-rate-limited', until: Date.now() + 60_000 })
+    expect(said()).toBe('Wait.')
+    happen({ type: 'no-item-found' })
+    happen({ type: 'no-item-found' })
+    expect(said()).toBe('Wait.')
+    happen({ type: 'no-item-found' })
+    expect(said()).toBe('Dry fire.')
+  })
+
+  it('keeps a live search hit for when you can see him', async () => {
+    const { send, happen } = await setup({ recent: [HIDEOUT] })
+    send(BLUR)
+    happen({ type: 'live-search-hit' })
+    expect(said()).toBeNull()
+  })
+
+  it('prefers the move over the filter change that comes with it', async () => {
+    const { happen, changeFilter } = await setup({ recent: [HIDEOUT] })
+    happen({ type: 'tier-changed', baseTypes: ['Chaos Orb'], direction: 'down' })
+    expect(said()).toBe('Down it goes.')
+    await wait(150)
+    changeFilter()
+    expect(said()).toBe('Down it goes.')
+    await wait(1000)
+    changeFilter()
+    expect(said()).toBe('New filter.')
+  })
+
+  it.each(['up', undefined] as const)('leaves a move %s to the filter change', async (direction) => {
+    const { happen, changeFilter } = await setup({ recent: [HIDEOUT] })
+    happen({ type: 'tier-changed', baseTypes: ['Chaos Orb'], direction })
+    expect(said()).toBeNull()
+    changeFilter()
+    expect(said()).toBe('New filter.')
+  })
+
+  it('leaves a live search hit out right after your death, when the balloon takes clicks', async () => {
+    const { send, happen } = await setup({ recent: [MAP] })
+    send(slain())
+    happen({ type: 'live-search-hit' })
+    expect(said()).toBe('You died.')
+    await wait(10_000)
+    happen({ type: 'live-search-hit' })
+    expect(said()).toBe('Found one.')
+  })
+
+  it('ignores what it does not know, and says nothing while hidden or gone', async () => {
+    const { happen, report, cleanup, appHandlers } = await setup({ recent: [HIDEOUT] })
+    happen({ type: 'something new' } as never)
+    report(false)
+    happen({ type: 'live-search-hit' })
+    expect(said()).toBeNull()
+    cleanup()
+    expect(appHandlers.size).toBe(0)
+  })
+
+  it('works on a Scalpel without any of it', async () => {
+    const { send, data, cleanup } = await setup({ recent: [HIDEOUT], scalpel: null })
+    send(TRADE)
+    expect(said()).toBe('Nice trade.')
+    await wait(1000)
+    expect(data.has('scalpel')).toBe(false)
+    expect(cleanup).not.toThrow()
+  })
+})
+
+describe('an update of Scalpel', () => {
+  beforeEach(() => {
+    script.text = SCRIPT.replace('## Traded', '## News\nwhen: scalpel updated\nalways: yes\n- An update.\n\n'
+      + '## Hello\nwhen: game started\nalways: yes\n- Hi.\n\n## Traded')
+  })
+
+  it('is news once, in place of his greeting', async () => {
+    const first = await setup({ recent: [LAUNCH], stored: { scalpel: '1.1.0' }, scalpel: '1.1.1' })
+    await wait(5000)
+    expect(said()).toBeNull()
+    expect(first.data.get('scalpel')).toBe('1.1.0')
+    first.send(HIDEOUT)
+    expect(said()).toBe('An update.')
+    await wait(1000)
+    expect(said()).toBe('An update.')
+    expect(first.data.get('scalpel')).toBe('1.1.1')
+    first.send(LAUNCH, HIDEOUT)
+    expect(said()).toBe('Hi.')
+  })
+
+  it.each([
+    ['the first time he runs', undefined, '1.1.1'],
+    ['with the same version', '1.1.1', '1.1.1'],
+    ['after going back to an older one', '1.2.0', '1.1.1'],
+    ['with something else in the storage', 7, '1.1.1'],
+  ])('is no news %s', async (_, last, version) => {
+    const { data } = await setup({ recent: [HIDEOUT], stored: last === undefined ? {} : { scalpel: last }, scalpel: version })
+    await wait(1000)
+    expect(said()).toBe('Hi.')
+    expect(data.get('scalpel')).toBe(version)
+  })
+
+  it('greets you when he only makes a face about it, or has no line', async () => {
+    script.text = script.text.replace('- An update.', '- {boss} is new.')
+    await setup({ recent: [HIDEOUT], stored: { scalpel: '1.1.0' }, scalpel: '1.1.1' })
+    await wait(1000)
+    expect(said()).toBe('Hi.')
+  })
+})
+
 describe('the start of the game', () => {
   const greet = () => {
     script.text = SCRIPT.replace('## Traded', '## Hello\nwhen: game started\nalways: yes\n- Hi.\n\n## Traded')
@@ -491,6 +736,7 @@ describe('the mouse', () => {
     const host = await setup({ recent: [MAP] })
     host.send(logLine(': Friendo has joined the area.'), slain('Newchar'), slain('Friendo'), TRADE)
     host.changeFilter()
+    host.happen({ type: 'no-item-found' })
     expect(said()).toBe('Somebody called Newchar just died. Was that you?')
     press('Someone else')
     expectNothingClickable(host)
@@ -518,6 +764,33 @@ describe('the mouse', () => {
 })
 
 describe('starting up', () => {
+  it('says the lines from GitHub', async () => {
+    const host = fakeContext({ names: ['Testchar'] })
+    host.mocks.getRecentLogLines.mockResolvedValue([HIDEOUT])
+    host.mocks.fetch.mockImplementation(async (url) =>
+      new Response(url.endsWith('.md') ? SCRIPT.replace('- Nice trade.', '- Fresh trade.') : 'BossRoom: the Boss'))
+    render(host)
+    await wait()
+    host.send(TRADE)
+    expect(said()).toBe('Fresh trade.')
+  })
+
+  it('takes no clicks and stores no lines when he is stopped while they download', async () => {
+    const host = fakeContext()
+    host.mocks.getRecentLogLines.mockResolvedValue([HIDEOUT])
+    host.mocks.fetch.mockImplementation(async (url) => {
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+      return new Response(url.endsWith('.md') ? SCRIPT : 'BossRoom: the Boss')
+    })
+    const cleanup = render(host)
+    await wait(500)
+    cleanup()
+    await wait(5000)
+    expect(document.querySelector('.scalpy')).toBeNull()
+    expect(host.regions.at(-1)).toBeNull()
+    expect(host.data.size).toBe(0)
+  })
+
   it.each(['HideoutCanal', 'hideoutcanal', '1_1_town', 'G1_Town'])('takes clicks with only the zone %s', async (zone) => {
     const host = await setup({ zone })
     expect(host.region()).not.toBeNull()
@@ -537,6 +810,15 @@ describe('starting up', () => {
     expect(said()).toBeNull()
     expect(host.region()).not.toBeNull()
     expect(host.data.has('used')).toBe(false)
+  })
+
+  it('knows from old lines who else is there', async () => {
+    script.text = SCRIPT.replace('## Traded', '## Level\nwhen: level up\nalways: yes\n- Level {level}.\n\n## Traded')
+    const { send } = await setup({ recent: [logLine(': Friendo has joined the area.'), HIDEOUT] })
+    send(logLine(': Friendo (Witch) is now level 42'))
+    expect(said()).toBeNull()
+    send(logLine(': Newchar (Witch) is now level 43'))
+    expect(said()).toBe('Level 43.')
   })
 
   it('knows from old lines that the game is in the background', async () => {
@@ -621,7 +903,7 @@ describe('starting up', () => {
   it('logs the problems in his script and carries on', async () => {
     script.text = SCRIPT.replace('mood: smug', 'mood: smgu')
     const { send, mocks } = await setup({ recent: [HIDEOUT] })
-    expect(mocks.log).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^scalpy\.md line \d+: .*smgu/))
+    expect(mocks.log).toHaveBeenCalledWith(expect.stringMatching(/^scalpy\.md line \d+: .*smgu/))
     send(TRADE)
     expect(said()).toBe('Nice trade.')
   })

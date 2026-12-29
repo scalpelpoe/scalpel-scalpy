@@ -22,10 +22,20 @@ interface State {
   /** When it last said a line, or made its face if it has no lines. */
   firedAt?: number
   values: Values
+  /** For a random one: how long it has waited, and for how long it has to. */
+  waited: number
+  wait?: number
 }
+
+/** Random moments come more often than this. After a longer gap, nobody was listening in between. */
+const STEP = 30_000
 
 const reaches = (counts: Count[], value: number | undefined) =>
   value !== undefined && counts.some(({ n, orMore }) => (orMore ? value >= n : value === n))
+
+/** True once, when the time is up. */
+const passes = (time: number | undefined, stayed: Moment['stayed']) =>
+  time !== undefined && !!stayed && stayed.from < time && stayed.to >= time
 
 const under = (limit: number, value: number | undefined) => value !== undefined && value < limit
 
@@ -43,10 +53,12 @@ function fits(t: Trigger, m: Moment): boolean {
     (t.afterEntering === undefined || under(t.afterEntering, m.sinceEntering)) &&
     (!t.away || (m.away !== undefined && m.away >= t.away.min && m.away <= t.away.max)) &&
     (t.idle === undefined || (m.idle !== undefined && m.idle >= t.idle)) &&
+    (t.after === undefined && !m.stayed || passes(t.after, m.stayed)) &&
     (!t.item || !!m.item?.names.some((name) => name.toLowerCase() === t.item!.toLowerCase())) &&
     (!t.rarity || t.rarity === m.item?.rarity) &&
     (t.identified === undefined || t.identified === m.item?.identified) &&
-    (!t.price || within(t.price, m.item?.price))
+    (!t.price || within(t.price, m.item?.price)) &&
+    (!t.moved || t.moved === m.moved)
   )
 }
 
@@ -89,10 +101,11 @@ export function createDirector(content: Content, memory: Memory, random: () => n
   let lastSpokeAt: number | null = null
   let comeback: { text: string; at: number } | undefined
   const states = new Map<Trigger, State>()
+  let randomAt: number | undefined
 
   function stateOf(trigger: Trigger): State {
     let state = states.get(trigger)
-    if (!state) states.set(trigger, (state = { times: [], values: {} }))
+    if (!state) states.set(trigger, (state = { times: [], values: {}, waited: 0 }))
     return state
   }
 
@@ -105,10 +118,39 @@ export function createDirector(content: Content, memory: Memory, random: () => n
     return state.times.length >= n
   }
 
+  const lucky = ({ chance }: Trigger) => chance === undefined || random() < chance
+
   const scale = () => (talk === 'chatty' ? 0.5 : 1)
 
+  const isCooling = (trigger: Trigger, now: number) => {
+    const { firedAt } = stateOf(trigger)
+    return firedAt !== undefined && now - firedAt < trigger.cooldown * scale()
+  }
+
+  /** Moves the time on for each random trigger that fits, and returns the first one that has waited long enough. */
+  function due(moment: Moment, now: number): Trigger | undefined {
+    const passed = randomAt === undefined ? 0 : Math.min(now - randomAt, STEP)
+    randomAt = now
+    return triggers.filter((t) => t.every && fits(t, moment)).filter((t) => {
+      const { min, max } = t.every!
+      const state = stateOf(t)
+      state.wait ??= min + random() * (max - min)
+      state.waited += passed
+      return state.waited >= state.wait * scale() && !isCooling(t, now)
+    })[0]
+  }
+
+  /** It has had its turn, so its time starts again. */
+  function fired(trigger: Trigger, now: number): void {
+    const state = stateOf(trigger)
+    state.firedAt = now
+    state.waited = 0
+    state.wait = undefined
+  }
+
   function say(trigger: Trigger, text: string, buttons: Button[], now: number): Say {
-    lastSpokeAt = stateOf(trigger).firedAt = now
+    fired(trigger, now)
+    lastSpokeAt = now
     return { trigger: trigger.name, mood: trigger.mood, text, buttons }
   }
 
@@ -137,17 +179,18 @@ export function createDirector(content: Content, memory: Memory, random: () => n
       if (talk === 'deaths' && moment.when !== 'death' && moment.when !== 'suicide' && moment.when !== 'poke') {
         return null
       }
-      const trigger = triggers.find((t) => fits(t, moment) && often(t, now))
+      const trigger = moment.when === 'randomly' ? due(moment, now)
+        : triggers.find((t) => fits(t, moment) && often(t, now) && lucky(t))
       if (!trigger) return null
       const state = stateOf(trigger)
       state.values = moment.values
 
       const { firedAt } = state
-      if (firedAt !== undefined && now - firedAt < trigger.cooldown * scale()) return null
+      if (isCooling(trigger, now)) return null
       if (!trigger.lines.length) {
         // A face doesn't end a quiet stretch the way a line does, so without this it would come back every tick.
         if (moment.idle !== undefined && firedAt !== undefined && firedAt >= now - moment.idle) return null
-        state.firedAt = now
+        fired(trigger, now)
         return { trigger: trigger.name, mood: trigger.mood, text: null, buttons: [] }
       }
       if (!trigger.always && lastSpokeAt !== null && now - lastSpokeAt < settings.gap * scale()) return null
