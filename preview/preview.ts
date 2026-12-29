@@ -7,7 +7,7 @@ import { type Clickable, createStage } from '../src/stage.ts'
 const MOODS: Mood[] = ['idle', 'tip', 'smug', 'laugh', 'shock', 'sad', 'cross', 'bored']
 const SAMPLES = {
   boss: 'the Maven', level: '92', reason: 'Target is corrupted.',
-  passive: 'Resolute Technique', 'map deaths': '3', streak: '5',
+  passive: 'Resolute Technique', 'map deaths': '3', streak: '5', price: '12 div',
 }
 const SAMPLE_NAME = 'Stabby_McStabface'
 const SAVED = 'scalpy-preview'
@@ -38,6 +38,10 @@ const EVENTS: Record<When, string> = {
   disconnect: 'When you get disconnected',
   'idle in town': 'When you stand still in town',
   poke: 'When you click him',
+  'game started': 'When the game starts and you\'re in',
+  'item checked': 'When you check an item in Scalpel',
+  'filter changed': 'When your filter changes',
+  'somebody else died': 'When somebody else dies',
 }
 const PLACES = { town: 'a town', map: 'a map', boss: 'a boss arena' }
 
@@ -71,6 +75,10 @@ function whenItFires(t: Trigger): string {
     t.afterLevelUp !== undefined && `within ${duration(t.afterLevelUp)} of levelling up`,
     t.afterEntering !== undefined && `within ${duration(t.afterEntering)} of entering an area`,
     t.away && `after ${duration(t.away.min)} to ${duration(t.away.max)} away`,
+    t.item && `and it's ${t.item}`,
+    t.rarity && `and it's ${t.rarity}`,
+    t.identified !== undefined && `and it's ${t.identified ? 'identified' : 'unidentified'}`,
+    t.price && `and it's worth ${t.price.over ? 'over' : 'under'} ${t.price.div} div`,
     t.idle !== undefined && `for ${duration(t.idle)}`,
     t.times && `${plural(t.times.n, 'time')} in ${duration(t.times.within)}`,
     t.when && said && `and ${said}`,

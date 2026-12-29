@@ -1,3 +1,4 @@
+import type { PoeItem } from '@scalpelpoe/plugin-sdk'
 import type { Mood } from './content.ts'
 import { BLUR, FOCUS, HIDEOUT, LAUNCH, MAP, area, fakeContext, logLine, slain } from './fake-context.ts'
 import activate from './index.ts'
@@ -30,6 +31,34 @@ mood: smug
 always: yes
 - Nice trade.
 
+## Mirror
+when: item checked
+item: Mirror of Kalandra
+always: yes
+- A mirror!
+
+## Pricey
+when: item checked
+price: over 1 div
+always: yes
+- Worth {price}.
+
+## White
+when: item checked
+rarity: normal
+always: yes
+- White.
+
+## Filter
+when: filter changed
+always: yes
+- New filter.
+
+## Somebody else
+when: somebody else died
+always: yes
+- Not you.
+
 ## Tips
 when: idle in town
 idle: 5m
@@ -51,6 +80,17 @@ always: yes
 const script = vi.hoisted(() => ({ text: '' }))
 vi.mock('../scalpy.md?raw', () => ({ get default() { return script.text } }))
 vi.mock('../bosses.txt?raw', () => ({ default: 'BossRoom: the Boss' }))
+
+// Real channels answer in their own time, which fake timers can't wait for.
+const relayed = vi.hoisted(() => new Set<(item: unknown) => void>())
+vi.mock('./relay.ts', () => ({
+  openItemRelay: () => ({ send() {}, close() {} }),
+  onRelayedItem(handler: (item: unknown) => void) {
+    relayed.add(handler)
+    return () => relayed.delete(handler)
+  },
+}))
+vi.mock('@scalpelpoe/plugin-sdk', () => ({ deriveItemVariant: () => undefined }))
 
 const setMood = vi.hoisted(() => vi.fn<(mood: Mood) => void>())
 vi.mock('./draw.ts', async (original) => ({
@@ -165,7 +205,7 @@ describe('talking', () => {
     press('Someone else')
     expect(said()).toBeNull()
     send(slain('Newchar'))
-    expect(said()).toBeNull()
+    expect(said()).toBe('Not you.')
     expect(data.get('names')).toEqual(['Testchar'])
   })
 
@@ -231,6 +271,155 @@ describe('talking', () => {
   })
 })
 
+describe('items and the filter', () => {
+  const item = (more: Partial<PoeItem> = {}) => ({
+    name: 'Headhunter', baseType: 'Leather Belt', rarity: 'Unique', identified: true, itemLevel: 80, stackSize: 1, ...more,
+  }) as PoeItem
+  const PRICES = [{ name: 'Headhunter', category: 'x', chaosValue: 4000, divineValue: 20 }]
+  async function look(...items: PoeItem[]) {
+    for (const each of items) for (const handler of relayed) handler(each)
+    await wait()
+  }
+  async function town() {
+    const host = await setup({ recent: [HIDEOUT] })
+    host.mocks.getPrices.mockResolvedValue({ prices: PRICES, updatedAt: 0 })
+    return host
+  }
+
+  it('talks about what an item is worth', async () => {
+    await town()
+    await look(item())
+    expect(said()).toBe('Worth 20 div.')
+  })
+
+  it('knows an item by name, also without a price', async () => {
+    const { mocks } = await town()
+    mocks.getPrices.mockRejectedValue(new Error('no'))
+    await look(item({ name: 'Mirror of Kalandra', baseType: 'Mirror of Kalandra', rarity: 'Currency' }))
+    expect(said()).toBe('A mirror!')
+  })
+
+  it('takes gear for white, but no scarab', async () => {
+    await town()
+    await look(item({ name: 'A Scarab', baseType: 'A Scarab', rarity: 'Normal', itemLevel: 0 }))
+    await look(item({ name: 'A Crown', baseType: 'A Crown', rarity: 'Normal', itemClass: 'Viscera' }))
+    expect(said()).toBeNull()
+    await look(item({ name: 'Vaal Regalia', baseType: 'Vaal Regalia', rarity: 'Normal' }))
+    expect(said()).toBe('White.')
+  })
+
+  it('takes the same item for a new check after a minute without it', async () => {
+    const { send } = await town()
+    await look(item())
+    await wait(40_000)
+    await look(item())
+    send(TRADE)
+    await wait(59_000)
+    await look(item())
+    expect(said()).not.toBe('Worth 20 div.')
+    await wait(60_000)
+    await look(item())
+    expect(said()).toBe('Worth 20 div.')
+  })
+
+  it('drops an item whose price comes after you looked at another one', async () => {
+    const { mocks } = await town()
+    let finish!: () => void
+    mocks.getPrices.mockReturnValue(new Promise((resolve) => { finish = () => resolve({ prices: PRICES, updatedAt: 0 }) }))
+    await look(item(), item({ name: 'Vaal Regalia', baseType: 'Vaal Regalia', rarity: 'Normal' }))
+    finish()
+    await wait()
+    expect(said()).toBe('White.')
+  })
+
+  it('looks at the same item once, and at none that Scalpel made up', async () => {
+    const { send } = await town()
+    await look(item({ isSynthetic: true }))
+    expect(said()).toBeNull()
+    await look(item())
+    send(TRADE)
+    await look(item())
+    expect(said()).toBe('Nice trade.')
+    await look(item({ itemLevel: 81 }))
+    expect(said()).toBe('Worth 20 div.')
+  })
+
+  it('talks about both while you are in Scalpel, with the game behind it', async () => {
+    const { send, changeFilter } = await town()
+    send(BLUR)
+    changeFilter()
+    expect(said()).toBe('New filter.')
+    await look(item())
+    expect(said()).toBe('Worth 20 div.')
+  })
+
+  it('says nothing about them while hidden', async () => {
+    const { report, changeFilter, mocks } = await town()
+    report(false)
+    changeFilter()
+    await look(item())
+    expect(said()).toBeNull()
+    expect(mocks.getPrices).not.toHaveBeenCalled()
+  })
+
+  it('hears of neither once he is gone', async () => {
+    const { cleanup, filterHandlers, priceHandlers, mocks } = await town()
+    let finish!: () => void
+    mocks.getPrices.mockReturnValue(new Promise((resolve) => { finish = () => resolve({ prices: PRICES, updatedAt: 0 }) }))
+    await look(item())
+    cleanup()
+    finish()
+    await wait()
+    expect(said()).toBeNull()
+    expect(filterHandlers.size).toBe(0)
+    expect(priceHandlers.size).toBe(0)
+    expect(relayed.size).toBe(0)
+  })
+})
+
+describe('the start of the game', () => {
+  const greet = () => {
+    script.text = SCRIPT.replace('## Traded', '## Hello\nwhen: game started\nalways: yes\n- Hi.\n\n## Traded')
+  }
+
+  it('is when he first sees you in an area', async () => {
+    greet()
+    await setup({ recent: [HIDEOUT] })
+    expect(said()).toBeNull()
+    await wait(1000)
+    expect(said()).toBe('Hi.')
+  })
+
+  it('comes before anything about the area itself', async () => {
+    greet()
+    script.text = script.text.replace('where: map\nalways: yes', 'where: map')
+    const { send } = await setup()
+    send(MAP)
+    expect(said()).toBe('Hi.')
+  })
+
+  it('waits for an area after a launch, whatever the last game left behind', async () => {
+    greet()
+    const host = await setup({ recent: [HIDEOUT, LAUNCH], zone: 'HideoutCanal' })
+    await wait(60_000)
+    expect(said()).toBeNull()
+    expectNothingClickable(host)
+    host.send(HIDEOUT)
+    await wait(1000)
+    expect(said()).toBe('Hi.')
+  })
+
+  it('waits until he is shown', async () => {
+    greet()
+    const { report } = await setup({ recent: [HIDEOUT], stored: { hidden: true }, visible: false })
+    await wait(5000)
+    expect(said()).toBeNull()
+    report(true)
+    await wait(1000)
+    expect(said()).toBe('Hi.')
+  })
+})
+
 describe('the mouse', () => {
   it('takes clicks in town', async () => {
     const host = await setup({ recent: [HIDEOUT] })
@@ -290,11 +479,33 @@ describe('the mouse', () => {
       expectNothingClickable(host)
     })
 
-  it("ignores a party member's death", async () => {
+  it("leaves the mouse alone after a party member's death", async () => {
     const host = await setup({ recent: [MAP] })
     host.send(logLine(': Friendo has joined the area.'), TRADE)
     host.send(slain('Friendo'))
-    expect(said()).toBe('Nice trade.')
+    expect(said()).toBe('Not you.')
+    expectNothingClickable(host)
+  })
+
+  it("keeps his question when somebody else dies, and gives no other line its clicks", async () => {
+    const host = await setup({ recent: [MAP] })
+    host.send(logLine(': Friendo has joined the area.'), slain('Newchar'), slain('Friendo'), TRADE)
+    host.changeFilter()
+    expect(said()).toBe('Somebody called Newchar just died. Was that you?')
+    press('Someone else')
+    expectNothingClickable(host)
+    host.send(slain('Newchar'))
+    expect(said()).toBe('Not you.')
+    expectNothingClickable(host)
+  })
+
+  it("leaves your own death's balloon alone when somebody else dies", async () => {
+    const host = await setup({ recent: [MAP] })
+    host.send(logLine(': Friendo has joined the area.'), slain(), slain('Friendo'))
+    expect(said()).toBe('You died.')
+    await wait(10_000)
+    host.send(slain('Friendo'))
+    expect(said()).toBe('Not you.')
     expectNothingClickable(host)
   })
 
@@ -594,6 +805,9 @@ describe('with the main window', () => {
     expect(region()).toBeNull()
     await log(FOCUS)
     expect(openOverlay).toHaveBeenCalledTimes(2)
+    // Nothing to click at the login screen.
+    expect(region()).toBeNull()
+    await log(HIDEOUT)
     expect(region()).not.toBeNull()
     await wait(5000)
     await log(CHAT)
@@ -610,6 +824,9 @@ describe('with the main window', () => {
     expect(openOverlay).toHaveBeenCalledOnce()
     await log(LAUNCH, FOCUS)
     expect(openOverlay).toHaveBeenCalledTimes(2)
+    // Nothing to click at the login screen.
+    expect(region()).toBeNull()
+    await log(HIDEOUT)
     expect(region()).not.toBeNull()
   })
 

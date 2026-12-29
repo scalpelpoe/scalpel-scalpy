@@ -1,11 +1,13 @@
 {
   "manifestVersion": 1,
   "id": "scalpy",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "name": "Scalpy",
-  "description": "He's a talking scalpel who gives bad tips and mocks you when you die.",
+  "description": "The most useful advice.",
   "author": "scalpelpoe",
-  "scalpelMinVersion": ">=1.0.5-rc1",
+  "homepage": "https://github.com/scalpelpoe/scalpel-scalpy",
+  "iconUrl": "https://raw.githubusercontent.com/scalpelpoe/scalpel-scalpy/main/icon.png",
+  "scalpelMinVersion": ">=1.0.7-rc4",
   "poeVersions": [
     1,
     2

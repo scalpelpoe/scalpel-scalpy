@@ -16,6 +16,9 @@ const moment = (more: Partial<Moment> = {}): Moment => ({ place: 'map', visits: 
 const death = (more: Partial<Moment> = {}) => moment({ when: 'death', ...more })
 const level = (more: Partial<Moment> = {}) => moment({ when: 'level up', ...more })
 
+const checked = (item: Partial<NonNullable<Moment['item']>>): Partial<Moment> =>
+  ({ when: 'item checked', item: { names: [], identified: true, ...item } })
+
 /** One trigger with no lines, so a fit is a face and a miss is null. */
 const fits = (condition: string, more: Partial<Moment>) =>
   make(`## T\nwhen: ${more.when ?? 'death'}\n${condition}`).consider(death(more), 0) !== null
@@ -74,6 +77,13 @@ it('only counts times for the winner', () => {
   expect(d.consider(death(), 4 * MIN)).toBeNull()
 })
 
+it('leaves a moment to the triggers below until the times are reached', () => {
+  const d = make('## Many\nwhen: filter changed\ntimes: 3 in 10m\ncooldown: 2h\nalways: yes\n- many\n## One\nwhen: filter changed\nalways: yes\n- one')
+  const said = [0, 1, 2, 3, 20].map((min) => d.consider(moment({ when: 'filter changed' }), min * MIN)?.text)
+  // The fourth is still one of many, so it's quiet with them.
+  expect(said).toEqual(['one', 'one', 'many', undefined, 'one'])
+})
+
 it('reads 3+ as three or more', () => {
   expect(fits('deaths in a row: 3+', { deathsInARow: 4 })).toBe(true)
   expect(fits('deaths in a row: 3, 5', { deathsInARow: 4 })).toBe(false)
@@ -103,6 +113,22 @@ it.each<[string, Partial<Moment>, boolean]>([
   ['idle: 8m', { when: 'idle in town', idle: 8 * MIN }, true],
   ['idle: 8m', { when: 'idle in town', idle: 8 * MIN - 1 }, false],
   ['idle: 8m', { when: 'idle in town' }, false],
+  ['item: mirror of  KALANDRA', checked({ names: ['Mirror of Kalandra', 'Mirror of Kalandra'] }), true],
+  ['item: Heavy Belt', checked({ names: ['Mageblood', 'Heavy Belt'] }), true],
+  ['item: Mirror', checked({ names: ['Mirror of Kalandra'] }), false],
+  ['item: Mirror', { when: 'item checked' }, false],
+  ['rarity: normal', checked({ rarity: 'normal' }), true],
+  ['rarity: normal', checked({ rarity: 'rare' }), false],
+  ['rarity: normal', checked({}), false],
+  ['identified: no', checked({ identified: false }), true],
+  ['identified: no', checked({ identified: true }), false],
+  ['identified: yes', checked({ identified: true }), true],
+  ['price: over 1 div', checked({ price: 1.1 }), true],
+  ['price: over 1 div', checked({ price: 1 }), false],
+  ['price: over 1 div', checked({}), false],
+  ['price: under 0.5 div', checked({ price: 0.4 }), true],
+  ['price: under 0.5 div', checked({ price: 0.5 }), false],
+  ['price: under 0.5 div', checked({}), false],
 ])('%s with %o fits: %s', (condition, more, expected) => {
   expect(fits(condition, more)).toBe(expected)
 })

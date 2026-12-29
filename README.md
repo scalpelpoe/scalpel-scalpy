@@ -4,14 +4,10 @@ A talking scalpel for [Scalpel](https://github.com/scalpelpoe/scalpel). He stand
 
 ## Install
 
-He isn't released yet, so you build him yourself. You need Node 22.18 or newer and Scalpel 1.0.5-rc1 or newer.
+1. In Scalpel 1.0.7-rc4 or newer, open **Settings > Plugins**.
+2. Find Scalpy and click **Install**.
 
-1. In this folder, run `npm install`, then `npm run build`. That makes the `dist` folder.
-2. In Scalpel, open **Settings > Developer** and turn on **Developer mode**. If you don't see the Developer tab in the overlay, use the Scalpel app window.
-3. Click **Load unpacked plugin** and pick the `dist` folder.
-4. Restart Scalpel.
-
-He shows up when you go to the game. After a change, run `npm run build`, click **Reload** next to his name in the same tab, which copies the new files, and restart Scalpel. He's blank until the restart.
+He shows up when you go to the game.
 
 **The game has to be in English.** He looks for English messages in the game log.
 
@@ -25,7 +21,9 @@ He shows up when you go to the game. After a change, run `npm run build`, click 
 
 ## Privacy
 
-He reads the game log on your computer. He stores the names of your own characters, which lines he has used, and his settings. He doesn't store anything else from the log, and he sends nothing anywhere.
+He reads the game log on your computer. Scalpel also tells him which item you check, what poe.ninja says it's worth, and when your filter changes. He stores the names of your own characters, which lines he has used, and his settings. He doesn't store anything else, and he sends nothing anywhere.
+
+When a name he doesn't know dies, he asks once if it was you. If you say it was someone else, he forgets the name when you restart Scalpel, and he never stores it.
 
 ## Writing for Scalpy
 
@@ -35,9 +33,16 @@ Everything he says, and when he says it, is in `scalpy.md`. The top of that file
 |---|---|
 | `npm run preview` | Opens a page in your browser where you can click every line and see him say it. It updates when you save. |
 | `npm run check` | Looks for mistakes in `scalpy.md` and `bosses.txt` and tells you which line they're on. |
-| `npm run replay` | Runs your own game logs through him and counts how often each trigger goes off. It only reads the logs. |
+| `npm run replay` | Runs your own game logs through him and counts how often each trigger goes off. It only reads the logs, which don't show pokes, item checks or filter changes. |
 
-To see your changes in the game, build, reload and restart as described under Install.
+To see your changes in the game, build him yourself. You need Node 22.18 or newer.
+
+1. In this folder, run `npm install`, then `npm run build`. That makes the `dist` folder.
+2. In Scalpel, open **Settings > Developer** and turn on **Developer mode**. If you don't see the Developer tab in the overlay, use the Scalpel app window.
+3. Click **Load unpacked plugin** and pick the `dist` folder.
+4. Restart Scalpel.
+
+After a change, run `npm run build`, click **Reload** next to his name in the same tab, which copies the new files, and restart Scalpel. He's blank until the restart.
 
 ## Credits
 

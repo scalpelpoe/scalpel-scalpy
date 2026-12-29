@@ -4,14 +4,18 @@ const MOODS = ['idle', 'tip', 'smug', 'laugh', 'shock', 'sad', 'cross', 'bored']
 const EVENTS = [
   'death', 'suicide', 'level up', 'enter area', 'failed craft', 'item destroyed',
   'passive removed', 'trade accepted', 'back from afk', 'disconnect', 'idle in town', 'poke',
+  'game started', 'item checked', 'filter changed', 'somebody else died',
 ] as const
 const PLACES = ['town', 'map', 'boss'] as const
-const WORDS = ['boss', 'level', 'reason', 'passive', 'map deaths', 'streak'] as const
+export const RARITIES = ['normal', 'magic', 'rare', 'unique'] as const
+const WORDS = ['boss', 'level', 'reason', 'passive', 'map deaths', 'streak', 'price'] as const
 
 export type Mood = (typeof MOODS)[number]
 export type When = (typeof EVENTS)[number]
 export interface Button { label: string; reply?: string; onDeath?: string }
 export interface Line { text: string; buttons: Button[] }
+/** A limit in Divine Orbs. */
+export type PriceLimit = { over: boolean; div: number }
 export type Count = { n: number; orMore: boolean }
 /** All durations are in milliseconds. */
 export interface Trigger {
@@ -27,6 +31,11 @@ export interface Trigger {
   times?: { n: number; within: number }
   away?: { min: number; max: number }
   idle?: number
+  /** A name or a base type. */
+  item?: string
+  rarity?: (typeof RARITIES)[number]
+  identified?: boolean
+  price?: PriceLimit
   mood: Mood
   cooldown: number
   always: boolean
@@ -73,7 +82,7 @@ const SETTING_KEYS = new Map<string, keyof Settings>([
 const FIXED_KEYS = Object.keys(DEFAULT_FIXED) as (keyof FixedText)[]
 const TRIGGER_KEYS = [
   'when', 'log', 'where', 'first visit', 'deaths in map', 'deaths in a row', 'after level up',
-  'after entering', 'times', 'away', 'idle', 'mood', 'cooldown', 'always', 'comebacks', 'again', 'off',
+  'after entering', 'times', 'away', 'idle', 'item', 'rarity', 'identified', 'price', 'mood', 'cooldown', 'always', 'comebacks', 'again', 'off',
 ]
 const LINE_KEYS = ['button', 'reply', 'on death']
 const UNIT_MS: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000 }
@@ -186,6 +195,12 @@ function range(value: string, report: Report): Trigger['away'] {
   report(`"${value}" isn't a range. Try 10m to 4h, shortest first.`)
 }
 
+function price(value: string, report: Report): PriceLimit | undefined {
+  const match = /^(over|under)\s+(\d+(?:\.\d+)?)\s*(?:div|divs|divines?)$/i.exec(value)
+  if (match) return { over: match[1].toLowerCase() === 'over', div: Number(match[2]) }
+  report(`"${value}" isn't a price. Try over 1 div, or under 0.5 div.`)
+}
+
 /** Lower-cases the words he fills in and reports the ones he doesn't know. */
 function filled(text: string, words: readonly string[], report: Report): string {
   if (/[{}]/.test(text.replace(/\{[^{}]*\}/g, ''))) report('A { or } is missing its partner.')
@@ -211,6 +226,10 @@ function setTrigger(trigger: Trigger, key: string, value: string, report: Report
     case 'times': trigger.times = times(value, report); break
     case 'away': trigger.away = range(value, report); break
     case 'idle': trigger.idle = duration(value, report); break
+    case 'item': trigger.item = squash(value); break
+    case 'rarity': trigger.rarity = oneOf(RARITIES, value, 'the rarity ', report); break
+    case 'identified': trigger.identified = yesNo(value, report); break
+    case 'price': trigger.price = price(value, report); break
     case 'mood': trigger.mood = oneOf(MOODS, value, 'the mood ', report) ?? trigger.mood; break
     case 'cooldown': trigger.cooldown = duration(value, report) ?? 0; break
     case 'always': trigger.always = yesNo(value, report) ?? false; break

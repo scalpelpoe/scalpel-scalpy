@@ -1,11 +1,13 @@
-import type { ScalpelPluginContext } from '@scalpelpoe/plugin-sdk'
+import type { PoeItem, ScalpelPluginContext } from '@scalpelpoe/plugin-sdk'
 import bossList from '../bosses.txt?raw'
 import script from '../scalpy.md?raw'
-import { type Mood, parseBosses, parseContent } from './content.ts'
+import { type Mood, RARITIES, parseBosses, parseContent } from './content.ts'
 import { type Say, type Talk, createDirector } from './director.ts'
 import { type LogEvent, isLaunch, parseLine } from './log.ts'
+import { createPrices, isWhite } from './prices.ts'
+import { onRelayedItem } from './relay.ts'
 import { clickable, createStage } from './stage.ts'
-import { type Moment, createTracker } from './tracker.ts'
+import { type Fact, type Moment, createTracker } from './tracker.ts'
 
 interface Saved {
   names: string[]
@@ -21,6 +23,8 @@ const TALKS: Talk[] = ['deaths', 'normal', 'chatty']
 const TOWN_ID = /^Hideout|_town$/i
 /** Closing the game writes a few lines that Scalpel reads late. */
 const QUIT_LINES = 3000
+/** The same item within this time of the last one isn't a new check. */
+const SAME_ITEM = 60_000
 
 /** Runs him in the overlay window until the returned cleanup is called. */
 export function runOverlay(ctx: ScalpelPluginContext, container: HTMLElement): () => void {
@@ -45,6 +49,9 @@ export function runOverlay(ctx: ScalpelPluginContext, container: HTMLElement): (
     else shown = visible
   })
 
+  const stopItems = onRelayedItem((item) => scalpy?.check(item))
+  const stopFilter = ctx.filter.onChange(() => scalpy?.filterChanged())
+
   async function start(): Promise<void> {
     const [saved, recent, isVisible] = await Promise.all([
       load(ctx),
@@ -68,6 +75,8 @@ export function runOverlay(ctx: ScalpelPluginContext, container: HTMLElement): (
     window.removeEventListener('pagehide', end)
     stopLog()
     stopVisibility()
+    stopItems()
+    stopFilter()
     scalpy?.destroy()
   }
   // Reload in Scalpel's settings empties this window without calling the cleanup, and render doesn't run again until
@@ -76,9 +85,8 @@ export function runOverlay(ctx: ScalpelPluginContext, container: HTMLElement): (
   return end
 }
 
-/** A launch counts as a focus line: the game starts in front, and doesn't always say so. */
 const readEvent = (line: string): LogEvent | null =>
-  isLaunch(line) ? { kind: 'focus', text: '' } : parseLine(line)
+  isLaunch(line) ? { kind: 'launch', text: '' } : parseLine(line)
 
 /**
  * Keeps `hidden` in the storage. Scalpel reports a closed game the same way as the hotkey, so a hide only counts
@@ -119,25 +127,33 @@ function watchHiding(ctx: ScalpelPluginContext) {
   }
 }
 
-/** The newest area and the newest focus change. */
+/** The newest launch, and the newest area and focus change since then. */
 function latest(ctx: ScalpelPluginContext, events: LogEvent[]): LogEvent[] {
+  let launch: LogEvent | undefined
   let area: LogEvent | undefined
   let focus: LogEvent | undefined
   for (const event of events) {
+    if (event.kind === 'launch') {
+      launch = event
+      area = focus = undefined
+    }
     if (event.kind === 'area') area = event
     if (event.kind === 'focus' || event.kind === 'blur') focus = event
   }
-  if (!area) {
+  // After a launch, the zone is still the one of the last game.
+  if (!area && !launch) {
     const zone = ctx.getCurrentZone()
     if (zone && TOWN_ID.test(zone.areaCode)) {
       area = { kind: 'area', level: zone.areaLevel, id: zone.areaCode, seed: '1', text: '' }
     }
   }
-  return [area, focus].filter((event) => event !== undefined)
+  return [launch, area, focus].filter((event) => event !== undefined)
 }
 
 interface Scalpy {
   hear(event: LogEvent): void
+  check(item: PoeItem): void
+  filterChanged(): void
   show(visible: boolean): void
   destroy(): void
 }
@@ -153,14 +169,20 @@ function createScalpy(
   const tracker = createTracker({
     bosses: parseBosses(bossList), streakWindow: settings.streakWindow, names: saved.names,
   })
+  const prices = createPrices(ctx)
   const director = createDirector(content, { used: saved.used, talk: saved.talk })
 
   let visible = startVisible
   let diedAt: number | null = null
+  /** He's asking whose death it was. */
+  let asking = false
   let deathTimer: ReturnType<typeof setTimeout> | undefined
   /** Of the last line, for the reply to one of its buttons. */
   let mood: Mood = 'idle'
   let savedUsed = JSON.stringify(saved.used)
+  let lastItem: { text: string; at: number } | undefined
+  let checks = 0
+  let destroyed = false
 
   const stage = createStage(container, {
     settings, fixed,
@@ -198,16 +220,47 @@ function createScalpy(
 
   function setDeath(at: number | null): void {
     diedAt = at
+    asking = false
     clearTimeout(deathTimer)
     if (at === null) return
     deathTimer = setTimeout(() => {
-      diedAt = null
+      setDeath(null)
       updateMouse(Date.now())
     }, settings.deathButtons)
   }
 
   function react(moment: Moment, now: number): void {
+    // The balloon takes clicks after a death that is or may be the player's. Nobody else's death may use that,
+    // and nothing may take the place of his question.
+    if (diedAt !== null && moment.when === 'somebody else died') return
+    if (asking && moment.when !== 'death' && moment.when !== 'suicide' && moment.when !== 'poke') return
     say(director.consider(moment, now))
+  }
+
+  async function check(item: PoeItem): Promise<void> {
+    // Scalpel makes these up itself, for a search or a click on a list.
+    if (item.isSynthetic) return
+    // Each edit of the filter sends the open item again.
+    const text = item.originalItemText ?? JSON.stringify(item)
+    const at = Date.now()
+    const again = text === lastItem?.text && at - lastItem.at < SAME_ITEM
+    lastItem = { text, at }
+    if (again || !visible) return
+    const turn = ++checks
+    const price = await prices.of(item)
+    // Gone, hidden, or you're already looking at another item.
+    if (destroyed || !visible || turn !== checks) return
+    const now = Date.now()
+    react(tracker.notice('item checked', now, {
+      item: {
+        names: [item.name, item.baseType],
+        // Fragments and such count as Normal in the game, but nobody calls them white items.
+        rarity: RARITIES.find((r) => r === item.rarity.toLowerCase() && (r !== 'normal' || isWhite(item))),
+        identified: item.identified,
+        price: price?.div,
+      },
+      values: { ...(price && { price: price.text }) },
+    }), now)
   }
 
   function say(what: Say | null): void {
@@ -222,7 +275,13 @@ function createScalpy(
   }
 
   function ask(name: string): void {
+    asking = true
     stage.ask(name, (isMe) => {
+      asking = false
+      if (!isMe) {
+        setDeath(null)
+        updateMouse(Date.now())
+      }
       const moment = tracker.answer(name, isMe)
       if (isMe) void save(ctx, 'names', tracker.names())
       if (moment) react(moment, Date.now())
@@ -237,8 +296,8 @@ function createScalpy(
     const now = Date.now()
     // Also when nothing changed: Scalpel can drop a region.
     updateMouse(now)
-    const idle = visible ? tracker.tick(now, director.lastSpokeAt) : null
-    if (idle) react(idle, now)
+    const moment = visible ? tracker.arrive(now) ?? tracker.tick(now, director.lastSpokeAt) : null
+    if (moment) react(moment, now)
   }, 1000)
 
   return {
@@ -246,24 +305,39 @@ function createScalpy(
       const now = Date.now()
       const fact = tracker.handle(event, now)
       if (event.kind === 'area') setDeath(null)
-      if (fact && (event.kind === 'slain' || event.kind === 'suicide')) setDeath(now)
+      if (fact && isMaybeMine(fact)) setDeath(now)
       // Before he says anything: in a map a balloon must never take a click.
       updateMouse(now)
       if (!fact || !visible || !tracker.focused) return
-      if (fact.type === 'ask') ask(fact.name)
-      else react(fact.moment, now)
+      if (fact.type === 'ask') return ask(fact.name)
+      // Before the area itself, which could use up the gap.
+      const arrival = event.kind === 'area' ? tracker.arrive(now) : null
+      if (arrival) react(arrival, now)
+      react(fact.moment, now)
+    },
+    check: (item) => void check(item).catch((error) => ctx.log("Scalpy couldn't look at an item.", error)),
+    filterChanged() {
+      const now = Date.now()
+      // The game isn't in front now: you're in Scalpel.
+      if (visible) react(tracker.notice('filter changed', now), now)
     },
     show(next) {
       visible = next
       updateMouse(Date.now())
     },
     destroy() {
+      destroyed = true
+      prices.stop()
       clearInterval(timer)
       clearTimeout(deathTimer)
       stage.destroy()
     },
   }
 }
+
+/** A death of the player, or one he has to ask about. */
+const isMaybeMine = (fact: Fact): boolean =>
+  fact.type === 'ask' || fact.moment.when === 'death' || fact.moment.when === 'suicide'
 
 // ---------- Storage ----------
 

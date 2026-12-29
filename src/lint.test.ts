@@ -18,6 +18,7 @@ describe('words', () => {
     ['poke', '{ Map  Deaths }', '{map deaths} only works with "when: death" or "when: suicide".'],
     ['idle in town', '{boss}', '{boss} doesn\'t work with "when: idle in town".'],
     ['poke', '{boss}', '{boss} doesn\'t work with "when: poke".'],
+    ['filter changed', '{price}', '{price} only works with "when: item checked".'],
   ])('with %s, not %s', (when, word, text) => {
     expect(inTrigger(`when: ${when}\n- Hm.\n- So ${word}, ${word}.`)).toEqual([{ line: 5, text }])
   })
@@ -30,6 +31,8 @@ describe('words', () => {
     ['death', '{streak} {map deaths} {boss}'],
     ['suicide', '{streak} {map deaths} {boss}'],
     ['enter area', '{boss}'],
+    ['item checked', '{price} {boss}'],
+    ['somebody else died', '{boss}'],
   ])('with %s, %s', (when, words) => {
     expect(inTrigger(`when: ${when}\nagain: ${words}\n- ${words}\n  button: ${words}\n  reply: ${words}`)).toEqual([])
   })
@@ -67,6 +70,16 @@ describe('conditions', () => {
     ['poke', 'first visit: yes', '"first visit:" doesn\'t work with "when: poke".'],
     ['poke', 'log: chest', '"log:" doesn\'t work with "when: poke".'],
     ['idle in town', 'log: chest', '"log:" doesn\'t work with "when: idle in town".'],
+    ['game started', 'log: chest', '"log:" doesn\'t work with "when: game started".'],
+    ['item checked', 'log: chest', '"log:" doesn\'t work with "when: item checked".'],
+    ['filter changed', 'log: chest', '"log:" doesn\'t work with "when: filter changed".'],
+    ['somebody else died', 'log: slain', '"log:" doesn\'t work with "when: somebody else died".'],
+    ['somebody else died', 'deaths in a row: 3', '"deaths in a row:" only works with "when: death" or "when: suicide".'],
+    ['filter changed', 'price: over 1 div', '"price:" only works with "when: item checked".'],
+    ['death', 'item: Mirror of Kalandra', '"item:" only works with "when: item checked".'],
+    ['death', 'rarity: rare', '"rarity:" only works with "when: item checked".'],
+    ['death', 'identified: no', '"identified:" only works with "when: item checked".'],
+    ['death', 'identified: yes', '"identified:" only works with "when: item checked".'],
   ])('with %s, not %s', (when, condition, text) => {
     expect(inTrigger(`${condition}\nwhen: ${when}\n- x`)).toEqual([{ line: 3, text }])
   })
@@ -77,11 +90,18 @@ describe('conditions', () => {
     ['back from afk', 'away: 1m to 2m\nlog: AFK'],
     ['idle in town', 'idle: 1m\nafter level up: 1h\nafter entering: 1h\nfirst visit: yes'],
     ['poke', 'first visit: no\ntimes: 3 in 30s\nwhere: town'],
+    ['item checked', 'item: Mirror of Kalandra\nrarity: normal\nidentified: no\nprice: over 1 div\nwhere: town\ntimes: 3 in 5m'],
   ])('with %s, %j', (when, conditions) => {
     expect(inTrigger(`when: ${when}\n${conditions}\n- x`)).toEqual([])
   })
 
-  it('takes any condition in a trigger with only a log', () => {
+  it('knows that no game message has an item', () => {
+    expect(inTrigger('log: chest\nidentified: no\n- x')).toEqual([
+      { line: 4, text: '"identified:" only works with "when: item checked".' }])
+    expect(inTrigger('log: chest\n- {price}')).toEqual([{ line: 4, text: '{price} only works with "when: item checked".' }])
+  })
+
+  it('takes any other condition in a trigger with only a log', () => {
     expect(inTrigger('log: chest\nidle: 1m\naway: 1m to 2m\ndeaths in map: 3\n- x')).toEqual([])
   })
 })
@@ -117,12 +137,26 @@ describe('a trigger he never gets to', () => {
     ['when: death\nafter level up: 2m', 'when: death\nafter level up: 1m'],
     ['when: death\nafter entering: 20s', 'when: death\nafter entering: 20s\nwhere: boss'],
     ['when: back from afk\naway: 10m to 4h', 'when: back from afk\naway: 10m to 2h'],
-    ['when: death\ntimes: 3 in 30s\ncooldown: 20m', 'when: death\nalways: yes'],
+    ['when: death\ncooldown: 20m', 'when: death\nalways: yes'],
+    ['when: death', 'when: death\ntimes: 3 in 30s'],
+    ['when: death\ntimes: 3 in 5m', 'when: death\ntimes: 5 in 30s'],
+    ['when: item checked', 'when: item checked\nitem: Mirror of Kalandra'],
+    ['when: item checked\nitem: mirror of kalandra', 'when: item checked\nitem: Mirror of Kalandra\nidentified: yes'],
+    ['when: item checked\nprice: over 1 div', 'when: item checked\nprice: over 5 div'],
+    ['when: item checked\nprice: under 5 div', 'when: item checked\nprice: under 1 div'],
   ])('%j hides %j', never)
 
   it.each([
     ['when: death', 'when: suicide'],
     ['when: death', 'log: slain'],
+    ['when: death\ntimes: 3 in 30s\ncooldown: 20m', 'when: death\nalways: yes'],
+    ['when: death\ntimes: 5 in 30s', 'when: death\ntimes: 3 in 30s'],
+    ['when: death\ntimes: 3 in 30s', 'when: death\ntimes: 3 in 5m'],
+    ['when: item checked\nitem: Mirror of Kalandra', 'when: item checked\nprice: over 1 div'],
+    ['when: item checked\nprice: over 5 div', 'when: item checked\nprice: over 1 div'],
+    ['when: item checked\nprice: over 1 div', 'when: item checked\nprice: under 5 div'],
+    ['when: item checked\nidentified: no', 'when: item checked\nidentified: yes'],
+    ['when: item checked\nrarity: normal', 'when: item checked\nrarity: rare'],
     ['log: slain', 'when: death'],
     ['log: this chest is locked', 'log: chest'],
     ['when: death\nwhere: boss', 'when: death\nwhere: map'],

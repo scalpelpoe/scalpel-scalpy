@@ -1,4 +1,6 @@
+import type { PoeItem } from '@scalpelpoe/plugin-sdk'
 import { BLUR, FOCUS, HIDEOUT, LAUNCH, MAP, fakeContext, logLine } from './fake-context.ts'
+import { onRelayedItem } from './relay.ts'
 
 const stopOverlay = vi.hoisted(() => vi.fn())
 const runOverlay = vi.hoisted(() => vi.fn(() => stopOverlay))
@@ -178,6 +180,35 @@ it('leaves its log subscription to Scalpel', async () => {
   send(FOCUS)
   await settle()
   expect(mocks.unsubscribeLog).not.toHaveBeenCalled()
+})
+
+describe('the item you look at', () => {
+  const item = { name: 'Mirror of Kalandra' } as PoeItem
+  async function listen() {
+    const got: unknown[] = []
+    stopListening = onRelayedItem((relayed) => got.push(relayed))
+    const host = await setup()
+    return { ...host, got }
+  }
+  let stopListening = () => {}
+  afterEach(() => stopListening())
+
+  it('goes from the main window to his', async () => {
+    const { look, got } = await listen()
+    look(item)
+    await vi.waitFor(() => expect(got).toEqual([item]))
+  })
+
+  it('is not sent by the copy that renders him, or after the plugin is unloaded', async () => {
+    const first = await listen()
+    first.renders[0](document.createElement('div'))
+    first.look(item)
+    const second = await setup()
+    second.teardown()
+    second.look(item)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(first.got).toEqual([])
+  })
 })
 
 it('does nothing once the plugin is unloaded, also while it reads the storage', async () => {

@@ -1,4 +1,4 @@
-import type { When } from './content.ts'
+import type { Trigger, When } from './content.ts'
 import type { LogEvent } from './log.ts'
 
 export interface Moment {
@@ -13,11 +13,23 @@ export interface Moment {
   sinceEntering?: number
   away?: number
   idle?: number
-  values: Partial<Record<'boss' | 'level' | 'reason' | 'passive' | 'map deaths' | 'streak', string>>
+  item?: {
+    /** Its name and its base type. */
+    names: string[]
+    rarity?: Trigger['rarity']
+    identified: boolean
+    /** In Divine Orbs. */
+    price?: number
+  }
+  values: Partial<Record<'boss' | 'level' | 'reason' | 'passive' | 'map deaths' | 'streak' | 'price', string>>
 }
 export type Fact = { type: 'moment'; moment: Moment } | { type: 'ask'; name: string }
 export interface Tracker {
   handle(event: LogEvent, now: number): Fact | null
+  /** Something the log doesn't show, as it is now. */
+  notice(when: When, now: number, more?: Pick<Moment, 'item' | 'values'>): Moment
+  /** Once per start, of the game or of him: the first time he's in an area with the game in front. */
+  arrive(now: number): Moment | null
   /** The idle moment, or null when away, unfocused, not in town, or he has spoken since the last event. */
   tick(now: number, lastSpokeAt: number | null): Moment | null
   /** On yes, counts the held deaths and returns the latest. Null on no, or with none held. */
@@ -57,6 +69,8 @@ export function createTracker(o: {
   let awayAt: number | undefined
   let focused = true
   let lastEventAt = 0
+  let arrived = false
+  let inGame = false
 
   const isMine = (name: string) => mine.has(name) || (!party.has(name) && !!o.assumeMine?.(name))
 
@@ -112,6 +126,7 @@ export function createTracker(o: {
         place = event.seed === '1' || HUB.test(event.id) ? 'town' : boss ? 'boss' : 'map'
         enteredAt = now
         awayAt = undefined
+        inGame = true
         return fact(now, { when: 'enter area', text })
       }
       case 'slain':
@@ -119,7 +134,8 @@ export function createTracker(o: {
         const { name } = event
         const count = death(now, event.kind === 'slain' ? 'death' : 'suicide', text)
         if (isMine(name)) return { type: 'moment', moment: count() }
-        if (party.has(name) || notMine.has(name)) return null
+        // Without the text, which has the name in it.
+        if (party.has(name) || notMine.has(name)) return fact(now, { when: 'somebody else died' })
         held.set(name, [...(held.get(name) ?? []), count])
         return { type: 'ask', name }
       }
@@ -151,6 +167,14 @@ export function createTracker(o: {
         awayAt = undefined
         return fact(now, away === undefined ? { text } : { when: 'back from afk', text, away })
       }
+      case 'launch':
+        focused = true
+        arrived = inGame = false
+        // The login screen: nowhere yet, so he isn't idle there and takes no clicks.
+        place = 'map'
+        map = ''
+        boss = enteredAt = awayAt = undefined
+        return null
       case 'focus':
       case 'blur':
         focused = event.kind === 'focus'
@@ -162,6 +186,15 @@ export function createTracker(o: {
 
   return {
     handle,
+    notice(when, now, more = { values: {} }) {
+      lastEventAt = now
+      return moment(now, { when, ...more })
+    },
+    arrive(now) {
+      if (arrived || !inGame || !focused) return null
+      arrived = true
+      return moment(now, { when: 'game started' })
+    },
     tick(now, lastSpokeAt) {
       if (place !== 'town' || !focused || awayAt !== undefined || enteredAt === undefined) return null
       // Once he has spoken into a quiet log, nobody is there to hear more.

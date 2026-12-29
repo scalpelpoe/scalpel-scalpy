@@ -1,17 +1,36 @@
 import type { PluginTeardown, ScalpelPluginContext } from '@scalpelpoe/plugin-sdk'
 import { isLaunch, parseLine } from './log.ts'
 import { runOverlay } from './overlay.ts'
+import { openItemRelay } from './relay.ts'
 
 // Scalpel loads this file twice: in its main window, where render never runs, and in the overlay window.
 let isOverlayWindow = false
 
 export default function activate(ctx: ScalpelPluginContext): PluginTeardown {
-  const teardown = openInGame(ctx)
+  const stopOpening = openInGame(ctx)
+  const stopItems = passItemsOn(ctx)
   ctx.registerOverlay({ title: 'Scalpy', mode: 'annotation', hotkeyLabel: 'Toggle Scalpy' }, (container) => {
     isOverlayWindow = true
     return runOverlay(ctx, container)
   })
-  return teardown
+  return () => {
+    stopOpening()
+    stopItems()
+  }
+}
+
+/** Scalpel tells only its main window which item you look at. */
+function passItemsOn(ctx: ScalpelPluginContext): () => void {
+  const relay = openItemRelay()
+  let unloaded = false
+  // Scalpel unsubscribes this one on unload too.
+  ctx.onCurrentItem((item) => {
+    if (!unloaded && !isOverlayWindow) relay.send(item)
+  })
+  return () => {
+    unloaded = true
+    relay.close()
+  }
 }
 
 /** Opens him once per launch of the game. */

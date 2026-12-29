@@ -5,6 +5,8 @@ export type LogEvent = { text: string } & (
   | { kind: 'craftFail' | 'disconnect'; reason: string }
   | { kind: 'respec'; passive: string }
   | { kind: 'destroyed' | 'trade' | 'afkOn' | 'afkOff' | 'focus' | 'blur' }
+  /** From `isLaunch`, never from `parseLine`: no trigger may react to its text. */
+  | { kind: 'launch' }
   | { kind: 'other' }
 )
 
@@ -47,7 +49,7 @@ export function parseLine(line: string): LogEvent | null {
   return null
 }
 
-/** True for the line each start of the game writes. It isn't an event: no trigger may react to it. */
+/** True for the line each start of the game writes. */
 export const isLaunch = (line: string): boolean => LAUNCH.test(line.trimEnd())
 
 /** The line's own timestamp in ms, for the replay. */

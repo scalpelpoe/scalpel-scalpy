@@ -78,11 +78,18 @@ it('is in a map before the first area line', () => {
   expect(momentOf(send(t, 0, slain()))?.sinceEntering).toBeUndefined()
 })
 
-it('ignores party members', () => {
+/** What he may know of another player's death: that it happened, and nothing with the name in it. */
+const someoneElse = (fact: ReturnType<Tracker['handle']>, name: string) => {
+  expect(momentOf(fact)).toMatchObject({ when: 'somebody else died', values: {} })
+  expect(JSON.stringify(fact)).not.toContain(name)
+}
+
+it('knows the deaths of party members from yours', () => {
   const t = make({ names: [] })
   const facts = feed(t, [[0, ': Pal has joined the area.'], [1, slain('Pal')], [2, levelUp('Pal')]])
   expect(momentOf(facts[0])?.when).toBeUndefined()
-  expect(facts.slice(1)).toEqual([null, null])
+  someoneElse(facts[1], 'Pal')
+  expect(facts[2]).toBeNull()
   send(t, 3, slain('Testchar'))
   expect(t.answer('Testchar', true)?.deathsInARow).toBe(1)
 })
@@ -135,7 +142,7 @@ it('no is remembered', () => {
   const t = make()
   send(t, 0, slain('Other'))
   expect(t.answer('Other', false)).toBeNull()
-  expect(send(t, 1, slain('Other'))).toBeNull()
+  someoneElse(send(t, 1, slain('Other')), 'Other')
   expect(t.names()).not.toContain('Other')
   expect(momentOf(send(t, 2, slain()))?.deathsInARow).toBe(1)
 })
@@ -157,7 +164,7 @@ it('saves a yes with nothing held', () => {
 it('remembers a no with nothing held', () => {
   const t = make()
   expect(t.answer('Other', false)).toBeNull()
-  expect(send(t, 0, slain('Other'))).toBeNull()
+  someoneElse(send(t, 0, slain('Other')), 'Other')
 })
 
 it("ignores a no about one of the player's names", () => {
@@ -191,7 +198,7 @@ it('forgets names, and answers about them', () => {
 it('takes unjoined names as the player for the replay', () => {
   const t = make({ names: [], assumeMine: () => true })
   const facts = feed(t, [[0, ': Pal has joined the area.'], [1, slain('Pal')], [2, levelUp('Newchar')], [3, slain('Newchar')]])
-  expect(facts[1]).toBeNull()
+  someoneElse(facts[1], 'Pal')
   expect(momentOf(facts[3])).toMatchObject({ when: 'death', sinceLevelUp: 1000 })
 })
 
@@ -282,4 +289,43 @@ it('is back once you enter an area, with no welcome back', () => {
   const off = momentOf(send(t, 600, ': AFK mode is now OFF'))
   expect(off?.when).toBeUndefined()
   expect(off?.away).toBeUndefined()
+})
+
+const launch = { kind: 'launch', text: '' } as const
+
+describe('arriving', () => {
+  it('happens once, in the first area with the game in front', () => {
+    const t = make()
+    expect(t.arrive(0)).toBeNull()
+    feed(t, [[1, '[WINDOW] Lost focus'], [2, town]])
+    expect(t.arrive(3000)).toBeNull()
+    send(t, 4, '[WINDOW] Gained focus')
+    expect(t.arrive(5000)).toMatchObject({ when: 'game started', place: 'town' })
+    send(t, 6, area('MapStrand', 5))
+    expect(t.arrive(7000)).toBeNull()
+  })
+
+  it('happens again after a launch, but not at the login screen', () => {
+    const t = make()
+    feed(t, [[0, town], [1, '[WINDOW] Lost focus']])
+    expect(t.handle(launch, 2000)).toBeNull()
+    expect(t.focused).toBe(true)
+    expect(t.arrive(3000)).toBeNull()
+    expect(t.place).toBe('map')
+    expect(t.tick(600_000, null)).toBeNull()
+    send(t, 601, town)
+    expect(t.arrive(602_000)?.when).toBe('game started')
+    expect(t.arrive(603_000)).toBeNull()
+  })
+})
+
+it('notices what the log does not show, and takes it as a sign of life', () => {
+  const t = make()
+  feed(t, [[0, area('MavenBoss', 5)], [1, town]])
+  const item = { names: ['Mirror of Kalandra'], identified: true }
+  expect(t.notice('item checked', 600_000, { item, values: { price: '3 div' } })).toMatchObject({
+    when: 'item checked', place: 'town', item, values: { price: '3 div' },
+  })
+  expect(t.notice('filter changed', 600_000)).toMatchObject({ when: 'filter changed', values: {} })
+  expect(t.tick(1_200_000, 500_000)?.when).toBe('idle in town')
 })

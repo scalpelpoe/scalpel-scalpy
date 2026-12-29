@@ -86,6 +86,14 @@ it('forgives capitals, spacing and tabs', () => {
   })
 })
 
+it('reads what an item must be', () => {
+  expect(trigger('when: Item Checked\nitem:  Mirror of  Kalandra\nRarity: Unique\nidentified: no\nprice: Over 1.5 divines\n- {Price}?')).toMatchObject({
+    when: 'item checked', item: 'Mirror of Kalandra', rarity: 'unique', identified: false, price: { over: true, div: 1.5 },
+    lines: [{ text: '{price}?' }],
+  })
+  expect(trigger('when: item checked\nprice: under 2 div\n- x').price).toEqual({ over: false, div: 2 })
+})
+
 it('points at a typo and keeps going', () => {
   const c = parseContent('# Triggers\n\n## A\nwhen: death\ncooldwon: 5m\n- One\n\n## B\nwhen: poke\n- Two')
   expect(c.problems).toEqual([{ line: 5, text: 'I don\'t know "cooldwon". Did you mean "cooldown"?' }])
@@ -103,6 +111,10 @@ it.each([
   ['when: death\nalways: maybe\n- x', '"maybe" isn\'t yes or no.'],
   ['when: death\nwhere: cave\n- x', 'I don\'t know the place "cave"'],
   ['when: death\ndeaths in map: three\n- x', '"three" isn\'t a count'],
+  ['when: item checked\nprice: over 2c\n- x', '"over 2c" isn\'t a price. Try over 1 div'],
+  ['when: item checked\nprice: 1 div\n- x', '"1 div" isn\'t a price.'],
+  ['when: item checked\nrarity: white\n- x', 'I don\'t know the rarity "white"'],
+  ['when: item checked\nidentified: maybe\n- x', '"maybe" isn\'t yes or no.'],
   ['when: death\ntimes: often\n- x', '"often" isn\'t a number of times'],
   ['when: death\naway: 4h to 10m\n- x', '"4h to 10m" isn\'t a range'],
   ['when: death\ncooldown:\n- x', '"cooldown:" has nothing after it.'],

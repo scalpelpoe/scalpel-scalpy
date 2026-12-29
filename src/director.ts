@@ -1,4 +1,4 @@
-import type { Button, Content, Count, Line, Mood, Trigger } from './content.ts'
+import type { Button, Content, Count, Line, Mood, PriceLimit, Trigger } from './content.ts'
 import type { Moment } from './tracker.ts'
 
 export type Talk = 'deaths' | 'normal' | 'chatty'
@@ -42,9 +42,16 @@ function fits(t: Trigger, m: Moment): boolean {
     (t.afterLevelUp === undefined || under(t.afterLevelUp, m.sinceLevelUp)) &&
     (t.afterEntering === undefined || under(t.afterEntering, m.sinceEntering)) &&
     (!t.away || (m.away !== undefined && m.away >= t.away.min && m.away <= t.away.max)) &&
-    (t.idle === undefined || (m.idle !== undefined && m.idle >= t.idle))
+    (t.idle === undefined || (m.idle !== undefined && m.idle >= t.idle)) &&
+    (!t.item || !!m.item?.names.some((name) => name.toLowerCase() === t.item!.toLowerCase())) &&
+    (!t.rarity || t.rarity === m.item?.rarity) &&
+    (t.identified === undefined || t.identified === m.item?.identified) &&
+    (!t.price || within(t.price, m.item?.price))
   )
 }
+
+const within = ({ over, div }: PriceLimit, price: number | undefined) =>
+  price !== undefined && (over ? price > div : price < div)
 
 /** Null if the text needs a word we don't know. A word at the start gets a capital. */
 export function fill(text: string, values: Values): string | null {
@@ -89,6 +96,15 @@ export function createDirector(content: Content, memory: Memory, random: () => n
     return state
   }
 
+  /** Counts this moment for a trigger with `times`. True once there are enough of them, or it has none. */
+  function often(trigger: Trigger, now: number): boolean {
+    if (!trigger.times) return true
+    const { n, within } = trigger.times
+    const state = stateOf(trigger)
+    state.times = [...state.times.filter((at) => now - at < within), now]
+    return state.times.length >= n
+  }
+
   const scale = () => (talk === 'chatty' ? 0.5 : 1)
 
   function say(trigger: Trigger, text: string, buttons: Button[], now: number): Say {
@@ -121,16 +137,11 @@ export function createDirector(content: Content, memory: Memory, random: () => n
       if (talk === 'deaths' && moment.when !== 'death' && moment.when !== 'suicide' && moment.when !== 'poke') {
         return null
       }
-      const trigger = triggers.find((t) => fits(t, moment))
+      const trigger = triggers.find((t) => fits(t, moment) && often(t, now))
       if (!trigger) return null
       const state = stateOf(trigger)
       state.values = moment.values
 
-      if (trigger.times) {
-        const { n, within } = trigger.times
-        state.times = [...state.times.filter((at) => now - at < within), now]
-        if (state.times.length < n) return null
-      }
       const { firedAt } = state
       if (firedAt !== undefined && now - firedAt < trigger.cooldown * scale()) return null
       if (!trigger.lines.length) {

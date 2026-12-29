@@ -69,6 +69,21 @@ it('says nothing while the game is not focused', () => {
   expect(result.said).toBe(0)
 })
 
+it('greets once per launch, in the first area', () => {
+  const greeter = parseContent('# Triggers\n## Hello\nwhen: game started\nalways: yes\n- Hi.\n## Other\nwhen: somebody else died\nalways: yes\n- Not you.')
+  const replay = createReplay(greeter, bosses)
+  const lines = [
+    '2026/12/27 09:59:00 ***** LOG FILE OPENING *****',
+    at('10:00:00', area('MapStrand')), at('10:00:05', area('MapBeach')), at('10:00:06', '[WINDOW] Lost focus'),
+    '2026/12/27 11:00:00 ***** LOG FILE OPENING *****',
+    at('11:01:00', area('MapStrand')),
+    at('11:01:01', ': Friendchar has joined the area.'), at('11:01:02', slain('Friendchar')),
+  ]
+  for (const line of lines) replay.scan(line)
+  for (const line of lines) replay.play(line)
+  expect(replay.result().counts).toEqual({ Hello: 2, Other: 1 })
+})
+
 it('stops after the --until day', () => {
   const lines = [
     at('10:00:00', slain()),
@@ -141,7 +156,7 @@ it('reports every trigger in scalpy.md order, and no log text or names', () => {
     'Craft 0',
     'Respec 0',
     'Bored 0',
-    'Never 0',
+    "Never 0 (the log can't show this)",
     'Lines said 1',
     'Faces only 1',
     '',

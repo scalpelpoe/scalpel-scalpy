@@ -10,12 +10,14 @@
 > HOW TRIGGERS WORK
 >   For each event he reads from the top and uses the FIRST trigger that fits.
 >   So put the special ones above the general ones.
+>   A trigger with "times:" only fits once it has happened that many times.
 >   A trigger with no lines just makes the face.
 >
 > WHAT CAN SET HIM OFF
 >   when: death, suicide, level up, enter area, failed craft, item destroyed,
 >         passive removed, trade accepted, back from afk, disconnect,
->         idle in town, poke
+>         idle in town, poke, game started, somebody else died,
+>         filter changed, item checked (a price check or a filter lookup)
 >   log:  any text from a game message, for a trigger of your own
 >
 > NARROW IT DOWN (all optional)
@@ -24,6 +26,14 @@
 >   times: 3 in 30s                  after level up: 2m
 >   away: 10m to 4h                  after entering: 20s
 >   idle: 8m
+>
+> ONLY FOR "when: item checked" (needs a filter loaded in Scalpel)
+>   item: Mirror of Kalandra         its full name, or its base type
+>   price: over 1 div                or under 0.5 div. It's the poe.ninja price,
+>                                    so rares and other plain gear have none.
+>   rarity: normal                   normal, magic, rare or unique
+>   identified: no
+>   The same item again within a minute doesn't count.
 >
 > HOW IT FEELS
 >   mood: idle, tip, smug, laugh, shock, sad, cross, bored
@@ -34,7 +44,7 @@
 >   off: yes                         turns the trigger off
 >
 > WORDS HE FILLS IN
->   {boss} {level} {reason} {passive} {map deaths} {streak}
+>   {boss} {level} {reason} {passive} {map deaths} {streak} {price}
 >   If he doesn't know the word, he skips that line and picks another.
 
 # Settings
@@ -48,6 +58,120 @@ size: 240
 
 # Triggers
 
+## Crafting on a corrupted item
+log: Target is corrupted
+times: 2 in 30s
+mood: smug
+cooldown: 30m
+
+- It's corrupted. It's done with you.
+- Corrupted means no. The item was very clear about that.
+
+## Quality is already full
+log: already at the maximum Quality
+times: 2 in 30s
+mood: smug
+cooldown: 30m
+
+- It's at maximum quality. Hard to believe, I know.
+- It looks like you're trying to quality an item. It won't help.
+
+## No room for more mods
+log: no space for more Mods
+times: 2 in 30s
+mood: tip
+cooldown: 30m
+
+- It's full. Six bad mods is still six mods.
+- No room left. You could always vaal it.
+  button: I did
+  reply: Well you know better luck next time
+  on death: You shouldn't have done the vaal orb I guess
+
+> This replaces "Example: locked chest".
+## Locked chest
+log: This chest is locked
+mood: tip
+cooldown: 2h
+
+- It looks like you're trying to unlock a chest. Have you tried the bench press?
+  button: Bro shut up
+  reply: tiny lmao
+  on death: Maybe you actually should skip leg day
+- Locked. I'm a scalpel, not a lockpick. We've been over this.
+
+## Locked door
+log: The door is locked
+mood: tip
+cooldown: 30m
+
+- It looks like you're trying to unlock a door. Have you considered a key?
+
+## Stash tab full
+log: does not have enough space for this item
+mood: bored
+cooldown: 2h
+
+- That tab is full. This is the business model believe it or not.
+- No space. But you should definitely hold on to all that trash in there.
+
+## Trade cancelled
+log: Trade cancelled
+mood: smug
+cooldown: 30m
+
+- See this is why we don't trade in person.
+
+## No portals here
+log: Portals are disabled here
+mood: tip
+cooldown: 30m
+
+- It looks like you're trying to use a portal. Let's save those, it's your best defense.
+  button: Okay smartass
+  on death: See I told you we'd need those portals
+
+## Can't join an instance
+log: Failed to join any instances
+mood: bored
+cooldown: 15m
+
+- The server won't let you in. It's read your death log.
+- No instance. Go outside. I hear the loot is bad, but there's no reflect.
+- It looks like you failed to join the instance. Maybe this is a sign.
+
+## Locked out of the map
+log: You cannot rejoin this area after dying
+mood: laugh
+always: yes
+
+- You can't go back in. The map has filed a complaint.
+
+> You type /deaths.
+## Asked for your death count
+log: You have died
+mood: laugh
+always: yes
+
+- I could have told you that number. I've been counting too.
+
+> You type /played.
+## Asked for your play time
+log: You have played for
+mood: smug
+always: yes
+
+- That's a lot of hours. Where did they go? Not into the build.
+
+> PoE1 only.
+## Kingsmarch
+log: You have entered Kingsmarch
+mood: bored
+cooldown: 4h
+
+- Your workers are doing fine. They've met you, so they work alone.
+- Wow your mappers are getting more loot than you are.
+
 ## Death: all six portals
 when: death
 deaths in map: 6
@@ -55,7 +179,7 @@ mood: laugh
 always: yes
 
 - Six portals. Six deaths. At least you're consistent.
-- That was the last portal. The map wins. It wasn't close.
+- Portals are only a defensive layer when you don't use all six.
 
 ## Death: third in one map
 when: death
@@ -63,15 +187,15 @@ deaths in map: 3
 mood: smug
 always: yes
 
-- Three deaths in one map. The monsters have started a group chat.
-- Third time in here. Should I have your mail sent to this map?
+- Woah, 3 deaths in one map! Have you considered using a good build?
+- Third time's the charm they say.
 
 ## Death: did it yourself
 when: suicide
 mood: shock
 always: yes
 
-- You killed yourself. I had nothing to do with it. For once.
+- That was dark.
 
 ## Death: boss
 when: death
@@ -79,15 +203,16 @@ where: boss
 mood: laugh
 always: yes
 
-- {boss} didn't even stand up.
-- {boss} says thanks for coming.
-- Good news. You found the boss.
+- {boss} is one of the easier bosses.
+- Maybe find a youtube video on how to beat {boss}.
+- {boss} is a skill check. Or a dps check. Looks like you have neither.
 
 ## Death: on a streak
 when: death
 deaths in a row: 3, 5, 8, 12, 16, 20
 mood: laugh
 always: yes
+off: yes
 
 - {streak} in a row. Most people stop at one.
 - That's {streak}. I've started a tally on your chest.
@@ -98,6 +223,7 @@ when: death
 deaths in a row: 3+
 mood: laugh
 always: yes
+off: yes
 
 ## Death: right after a level up
 when: death
@@ -105,8 +231,7 @@ after level up: 2m
 mood: smug
 always: yes
 
-- You levelled up. It didn't take.
-- New level, same floor.
+- Well at least you didn't lose much XP.
 
 ## Death: just got here
 when: death
@@ -114,7 +239,7 @@ after entering: 20s
 mood: laugh
 always: yes
 
-- That was quick. I hadn't finished loading.
+- That was quick. I hadn't even finished loading.
 - You were in there for less time than the loading screen.
 
 ## Death: any other
@@ -127,11 +252,10 @@ comebacks: yes
   button: It was lag
   reply: Lag. Yes. The server needed two full seconds to believe it.
 - Time of death: again.
-- Should I add your body to the filter? It keeps dropping.
-- I've been in open-heart surgery that went better. I was the scalpel.
+- Should I add your body to the loot filter? It keeps dropping.
+- If I were useful this is where I would recommend how to fix your build. It needs it.
 - That was a white mob. I want that on the record.
-- I checked for a pulse, then for a build. No luck with either.
-- Your guide said "tanky". Your guide was written by a monster.
+- I thought the build guide said it was tanky.
 
 ## Disconnected
 when: disconnect
@@ -139,7 +263,7 @@ mood: sad
 cooldown: 5m
 always: yes
 
-- You disconnected. The server says it's not you. It's lying.
+- You disconnected. Are you trying to avoid me?
 
 ## Walked into a boss
 when: enter area
@@ -148,8 +272,10 @@ first visit: yes
 mood: tip
 cooldown: 30m
 
-- Oh good, {boss}. Stand close. Bosses respect confidence.
-- A boss. Save your flasks for a real emergency.
+- Oh crap it's {boss}. I actually have some advice on this one!
+  button: Do tell
+  reply: Don't die lmao
+  on death: I thought I said don't die
 
 ## Crafting badly
 when: failed craft
@@ -158,21 +284,27 @@ mood: smug
 cooldown: 20m
 
 - The game says: "{reason}" Click harder.
-- It said no three times. That's practically a yes.
+- It'll work next time, keep going.
 
 ## Destroyed an item
 when: item destroyed
 mood: shock
 cooldown: 15m
 
-- Gone. It was probably worth something. They usually are.
+- Wait I needed that for my build!
 
 ## Levelled up
 when: level up
 mood: smug
 cooldown: 15m
 
-- Level {level}. The monsters levelled up too. They're just quieter about it.
+- Level {level}. Maybe use this passive point better than last time.
+- You can use this passive point to invest in defense finally.
+- Level {level}! Now this zdps build can be a 1dps build!
+- Wait wait wait don't ignore me I know how we can use this passive point!
+  button: Do tell
+  reply: Another travel node, since you seem to love those
+  on death: I guess the travel node didn't help
 
 ## Respec
 when: passive removed
@@ -181,6 +313,8 @@ mood: smug
 cooldown: 30m
 
 - You removed {passive}. That was the one holding it together.
+- Wait no that passive was actually helping! JK
+- This tinkering is definitely going to help this time.
 
 ## Trade
 when: trade accepted
@@ -188,6 +322,7 @@ mood: smug
 cooldown: 30m
 
 - Trade accepted. I'd have offered less. Then more. I'm not good at this.
+- Just throwin' around currency I guess.
 
 ## Back from AFK
 when: back from afk
@@ -196,6 +331,7 @@ mood: bored
 cooldown: 30m
 
 - You're back. Nothing died while you were gone. Best run we've had.
+- Being AFK was your best defensive layer.
 
 ## Bad tip
 when: idle in town
@@ -204,32 +340,104 @@ mood: tip
 cooldown: 30m
 again: Another tip
 
-- It looks like you're trying to dodge. Stand still. The boss gets tired before you do.
-  button: Stand still
+- It looks like you're trying to dodge. Stand still. The boss might get tired before you do.
+  button: Okay
   on death: He did not get tired.
-- The red circle on the floor is where the game wants you to stand.
-  button: Stand in the circle
-  on death: To be fair, you stood in it perfectly.
 - Your flasks are full. Keep them that way. They're worth more unopened.
-  button: Save the flasks
-  on death: Five full flasks on the body. You'd make a lovely museum.
 - Your chaos resistance is -60%. Leave it. You're running a surplus.
-  button: Leave it
-  on death: Killed by a puddle. A green one. It wasn't even trying.
-- That chest has eleven rares around it. So they've already checked it for traps.
-  button: Open the chest
-  on death: The trap was the rares.
 - Vaal your body armour mid-map. What's the worst that could happen?
-  button: Vaal it
+  button: Okay I Vaaled it
+  reply: Poofing was probably the best outcome for that thing
   on death: Naked is a build. It just isn't this one.
+- If you don't want to die, just don't get hit!
+- You get 6 portals for a reason, use them.
+- Killing monsters is a great way to gain experience, you should figure out a way to do that with this build.
+- Wow, this build sucks, I don't actually have advice for you.
+- GGG stands for Grinding Gear Greg
+  button: Who's Greg?
+  reply: The GGG guy
+
+## Game started
+when: game started
+mood: idle
+cooldown: 4h
+
+- You're back. I kept your spot on the floor warm.
+- Good to see you. I'll try and actually be helpful this time.
+- Hi, I'm Scalpy and I'm here to definitely help you and not be annoying.
+
+## Checked a Mirror
+when: item checked
+item: Mirror of Kalandra
+mood: shock
+always: yes
+
+- That's a Mirror. You can use that to make a second Smoking Blunt Quiver of the Cloud
+
+## Checked something expensive
+when: item checked
+price: over 1 div
+mood: shock
+cooldown: 20m
+
+- Woah you managed to actually find something worth more than a div
+- That's worth {price}. Don't let go of it. That's half your net worth.
+- Quick, sell that and use it to actually get some dps
+
+## Checked an unidentified item
+when: item checked
+identified: no
+mood: tip
+cooldown: 30m
+
+- You should probably sell that before identifying it, you're bad luck.
+
+## Checked a white item
+when: item checked
+rarity: normal
+mood: laugh
+cooldown: 30m
+
+- That's a white item. I admire the optimism.
+- It looks like you're trying to sell a crafting base. Good, you haven't managed to craft a good item yet.
+
+## Can't leave the filter alone
+when: filter changed
+times: 5 in 10m
+mood: smug
+cooldown: 2h
+always: yes
+
+- Five filter changes. Look out Neversink.
+
+## Changed the filter
+when: filter changed
+mood: tip
+cooldown: 1h
+
+- Good change, those were really slowing you down.
+- It looks like you're trying to hide Mirror of Kalandra. I can help with that.
+  button: Wait, no
+  reply: You weren't gonna drop one anyways
+  on death: That monster was going to drop your mirror, too
+
+## Somebody else died
+when: somebody else died
+mood: shock
+cooldown: 20m
+
+- That wasn't you that died this time. Write down the date.
 
 ## Poked
 when: poke
 mood: cross
 always: yes
 
-- Careful. I'm sharp. One of us has to be.
-- Do that again and I'll hide your currency.
+- Poking me is my kink.
+- Do that again and I'll hide mirrors on your filter.
+  button: You can do that?
+  reply: Maybe we should figure out how to get more than 3 div an hour before we worry about your mirrors
+- Keep going, I'm almost there.
 
 > An example of a trigger of your own. Delete "off: yes" to turn it on.
 ## Example: locked chest

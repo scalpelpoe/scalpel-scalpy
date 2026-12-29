@@ -1,6 +1,6 @@
 import type { Content, Trigger } from './content.ts'
 import { createDirector } from './director.ts'
-import { lineTime, parseLine } from './log.ts'
+import { type LogEvent, isLaunch, lineTime, parseLine } from './log.ts'
 import { createTracker, type Moment } from './tracker.ts'
 
 export interface ReplayOptions {
@@ -21,7 +21,7 @@ export interface Result {
 const TICK = 15_000
 const TICK_LIMIT = 2 * 3_600_000
 // Most of a log is engine noise, so look for these before running the patterns.
-const MARKERS = ['] : ', '] Generating level ', '] [WINDOW] ', '] Successfully ', '] Abnormal ']
+const MARKERS = ['***** LOG FILE OPENING', '] : ', '] Generating level ', '] [WINDOW] ', '] Successfully ', '] Abnormal ']
 
 const hourOf = (at: number) => new Date(at).setMinutes(0, 0, 0)
 
@@ -79,7 +79,7 @@ export function createReplay(content: Content, bosses: Map<string, string>, opti
     },
     play(line: string): void {
       if (!MARKERS.some((marker) => line.includes(marker)) || !wanted(line)) return
-      const event = parseLine(line)
+      const event: LogEvent | null = isLaunch(line) ? { kind: 'launch', text: '' } : parseLine(line)
       const now = event && lineTime(line)
       if (!event || now === null) return
 
@@ -103,6 +103,8 @@ export function createReplay(content: Content, bosses: Map<string, string>, opti
         if (/boss/i.test(event.id) && !bosses.has(event.id.toLowerCase())) unlisted.add(event.id)
       }
       const fact = tracker.handle(event, now)
+      const arrival = tracker.arrive(now)
+      if (arrival) consider(arrival, now)
       if (fact?.type === 'moment') consider(fact.moment, now)
     },
     result(): Result {
@@ -118,10 +120,18 @@ export function createReplay(content: Content, bosses: Map<string, string>, opti
   }
 }
 
+const NOT_LOGGED: Trigger['when'][] = ['poke', 'item checked', 'filter changed']
+
+function remark(t: Trigger): string {
+  if (t.off) return ' (off)'
+  if (NOT_LOGGED.includes(t.when)) return " (the log can't show this)"
+  return t.lines.length ? '' : ' (face only)'
+}
+
 export function formatReport(title: string, triggers: Trigger[], result: Result): string {
   const rows: [string, number, string][] = [
     ...triggers.map((t): [string, number, string] =>
-      [t.name, result.counts[t.name] ?? 0, t.off ? ' (off)' : t.lines.length ? '' : ' (face only)']),
+      [t.name, result.counts[t.name] ?? 0, remark(t)]),
     ['Lines said', result.said, ''],
     ['Faces only', result.faces, ''],
   ]
